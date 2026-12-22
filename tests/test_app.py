@@ -1,12 +1,6 @@
-from io import BytesIO
-import tempfile
 import unittest
-from pathlib import Path
-from unittest.mock import patch
 
-from PIL import Image
-
-from app import _generate_scene_image, build_image_workflow, validate_story
+from app import CLIP_FRAMES, build_video_workflow, validate_story
 
 
 class ValidateStoryTests(unittest.TestCase):
@@ -38,7 +32,7 @@ class ValidateStoryTests(unittest.TestCase):
 
     def test_rejects_too_few_scenes(self):
         raw = '{"logline":"A story.","characters":[{"name":"Mara","appearance":"Red scarf."}],"scenes":[]}'
-        with self.assertRaisesRegex(ValueError, "between 3 and 7"):
+        with self.assertRaisesRegex(ValueError, "between 3 and 12"):
             validate_story(raw, "Test")
 
     def test_rejects_missing_voiceover(self):
@@ -59,53 +53,19 @@ class ValidateStoryTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "named characters"):
             validate_story(raw, "Test")
 
-    def test_image_workflow_uses_character_art_and_excludes_text(self):
-        story = {
-            "title": "The Last Train",
-            "characters": [{"name": "Mara", "appearance": "Short black hair and a red scarf."}],
-        }
-        scene = {"visual": "Mara waits on a rainy station platform."}
-        workflow = build_image_workflow(story, scene, 0)
-        self.assertEqual(workflow["4"]["inputs"]["width"], 640)
-        self.assertEqual(workflow["4"]["inputs"]["height"], 384)
-        positive = workflow["2"]["inputs"]["text"]
-        negative = workflow["3"]["inputs"]["text"]
-        self.assertIn("Short black hair and a red scarf", positive)
-        self.assertIn("Mara waits on a rainy station", positive)
-        self.assertIn("no subtitles", positive)
-        self.assertIn("lyrics", negative)
-        self.assertNotIn("drawtext", str(workflow).lower())
-        self.assertEqual(workflow["7"]["class_type"], "SaveImage")
+    def test_video_workflow_films_motion_with_the_same_character(self):
+        story = {"title": "T", "characters": [{"name": "Mara", "appearance": "Red scarf."}]}
+        workflow = build_video_workflow(story, {"visual": "The woman runs."}, 0, "ref.png")
+        self.assertEqual(workflow["vace"]["inputs"]["length"], CLIP_FRAMES)
+        self.assertEqual(workflow["vace"]["inputs"]["reference_image"], ["reference", 0])
+        self.assertIn("Red scarf", workflow["positive"]["inputs"]["text"])
+        self.assertIn("The woman runs", workflow["positive"]["inputs"]["text"])
 
-    def test_saves_generated_comfy_image_to_project_artwork(self):
-        image_buffer = BytesIO()
-        Image.new("RGB", (640, 384), (20, 40, 60)).save(image_buffer, format="PNG")
-        image_response = BytesIO(image_buffer.getvalue())
-        history = {
-            "prompt-id": {
-                "outputs": {
-                    "7": {
-                        "images": [
-                            {"filename": "scene.png", "subfolder": "", "type": "output"}
-                        ]
-                    }
-                }
-            }
-        }
-        story = {
-            "title": "The Last Train",
-            "characters": [{"name": "Mara", "appearance": "Short black hair and a red scarf."}],
-        }
-        scene = {"visual": "Mara waits on a rainy station platform."}
-        with tempfile.TemporaryDirectory() as folder:
-            destination = Path(folder) / "scene-01.jpg"
-            with patch("app._comfy_json", side_effect=[{"prompt_id": "prompt-id"}, history]):
-                with patch("app.urllib.request.urlopen", return_value=image_response):
-                    _generate_scene_image(story, scene, 0, destination)
-            self.assertTrue(destination.is_file())
-            with Image.open(destination) as generated:
-                self.assertEqual(generated.size, (640, 384))
-                self.assertEqual(generated.format, "JPEG")
+    def test_character_portrait_is_a_single_frame(self):
+        story = {"title": "T", "characters": [{"name": "Mara", "appearance": "Red scarf."}]}
+        workflow = build_video_workflow(story, None, -1)
+        self.assertEqual(workflow["vace"]["inputs"]["length"], 1)
+        self.assertNotIn("reference", workflow)
 
 
 if __name__ == "__main__":

@@ -3,3 +3,6 @@ __pycache__/
 *.py[cod]
 output/*
 !output/.gitkeep
+
+tts_models/
+backup_slideshow/

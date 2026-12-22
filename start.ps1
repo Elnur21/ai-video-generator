@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $StudioPython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
 $ComfyRoot = Join-Path $ProjectRoot "ComfyUI"
@@ -34,7 +34,7 @@ try {
         $Stderr = Join-Path $Logs "comfyui-$Stamp-error.log"
         $ComfyProcess = Start-Process `
             -FilePath $ComfyPython `
-            -ArgumentList @("main.py", "--listen", "127.0.0.1", "--port", "8189", "--lowvram", "--cpu-vae", "--disable-auto-launch") `
+            -ArgumentList @("main.py", "--listen", "127.0.0.1", "--port", "8189", "--lowvram", "--disable-auto-launch") `
             -WorkingDirectory $ComfyRoot `
             -PassThru `
             -WindowStyle Hidden `
