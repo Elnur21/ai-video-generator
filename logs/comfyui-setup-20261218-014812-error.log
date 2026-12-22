@@ -1,0 +1,14 @@
+Checkpoint files will always be loaded safely.
+Total VRAM 4096 MB, total RAM 32547 MB
+pytorch version: 2.6.0+cu124
+Set vram state to: LOW_VRAM
+Device: cuda:0 NVIDIA GeForce RTX 3050 Ti Laptop GPU : cudaMallocAsync
+Using pytorch attention
+Traceback (most recent call last):
+  File "C:\Users\User\Desktop\ai-test\my-project\ComfyUI\main.py", line 138, in <module>
+    import server
+  File "C:\Users\User\Desktop\ai-test\my-project\ComfyUI\server.py", line 31, in <module>
+    from app.frontend_management import FrontendManager
+  File "C:\Users\User\Desktop\ai-test\my-project\ComfyUI\app\frontend_management.py", line 16, in <module>
+    import requests
+ModuleNotFoundError: No module named 'requests'
