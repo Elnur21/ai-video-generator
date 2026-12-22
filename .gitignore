@@ -6,3 +6,5 @@ output/*
 
 tts_models/
 backup_slideshow/
+models/
+data/

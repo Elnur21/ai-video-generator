@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,9 +14,10 @@ import urllib.request
 import uuid
 import wave
 from datetime import datetime
-from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
+
+from studio.gpu import gpu_turn
 
 
 ROOT = Path(__file__).resolve().parent
@@ -49,10 +51,12 @@ CFG = 1.0
 LORA_STRENGTH = 0.6
 SHIFT = 8.0
 DEFAULT_SHOTS = 6
+QUALITY = {
+    "draft": {"width": 576, "height": 320, "frames": 49},  # about 3x faster
+    "fast": {"width": 640, "height": 368, "frames": CLIP_FRAMES},  # about 2x faster, same length
+    "standard": {"width": CLIP_WIDTH, "height": CLIP_HEIGHT, "frames": CLIP_FRAMES},
+}
 FPS = 32
-MAX_REQUEST_BYTES = 16_384
-JOBS: dict[str, dict[str, Any]] = {}
-GENERATION_LOCK = threading.Lock()
 
 LANGUAGES = {
     "az": {"name": "Azerbaijani", "tts": "azj-script_latin"},
@@ -61,125 +65,6 @@ LANGUAGES = {
     "ru": {"name": "Russian", "tts": "rus"},
     "fr": {"name": "French", "tts": "fra"},
 }
-
-HTML = r"""<!doctype html>
-<html lang="en">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Local Story Studio</title>
-  <style>
-    :root { color-scheme: dark; font-family: "Segoe UI", sans-serif; background: #10131d; color: #eef0f7; }
-    body { max-width: 860px; margin: 0 auto; padding: 48px 20px; }
-    h1 { margin-bottom: 8px; font-size: 2rem; }
-    p { color: #b6bdcc; line-height: 1.55; }
-    .panel { background: #191e2b; border: 1px solid #30384a; border-radius: 14px; padding: 24px; }
-    label { display: block; margin: 18px 0 8px; font-weight: 600; }
-    input, select, button { box-sizing: border-box; width: 100%; padding: 12px 14px; border-radius: 8px; border: 1px solid #414b61; background: #111621; color: #f5f6fa; font: inherit; }
-    button { margin-top: 20px; border: 0; background: #7065e8; font-weight: 700; cursor: pointer; }
-    button:disabled { opacity: .6; cursor: wait; }
-    #status { min-height: 1.5em; margin-top: 18px; color: #c6cbe0; }
-    video { display: block; width: 100%; margin-top: 22px; border-radius: 10px; background: #080a0f; }
-    .links { display: flex; gap: 20px; margin-top: 14px; }
-    a { color: #aaa4ff; }
-    .note { font-size: .9rem; }
-  </style>
-</head>
-<body>
-  <h1>Local Story Studio</h1>
-  <p>Enter a title. A local Ollama model writes the script, a local video model (Wan 2.1) films every shot with real movement, and the app adds narration.</p>
-  <section class="panel">
-    <form id="form">
-      <label for="title">Story title</label>
-      <input id="title" name="title" maxlength="160" required placeholder="The Last Train at Dawn">
-      <label for="language">Language</label>
-      <select id="language" name="language">
-        <option value="az">Azerbaijani (Azərbaycanca)</option>
-        <option value="tr">Turkish (Türkçe)</option>
-        <option value="en">English</option>
-        <option value="ru">Russian (Русский)</option>
-        <option value="fr">French (Français)</option>
-      </select>
-      <label for="shots">Number of shots (5 seconds each)</label>
-      <select id="shots" name="shots">
-        <option value="3">3</option>
-        <option value="6" selected>6</option>
-        <option value="9">9</option>
-        <option value="12">12</option>
-      </select>
-      <label for="model">Local Ollama model</label>
-      <select id="model" name="model"><option value="qwen3.5:4b">qwen3.5:4b</option></select>
-      <button id="submit" type="submit">Create my video</button>
-    </form>
-    <div id="status" role="status"></div>
-    <div id="result"></div>
-  </section>
-  <p class="note">Everything runs locally and works offline. Each 5-second shot takes several minutes on a 4 GB GPU. Keep this window open.</p>
-  <script>
-    const form = document.querySelector("#form");
-    const button = document.querySelector("#submit");
-    const statusBox = document.querySelector("#status");
-    const result = document.querySelector("#result");
-    const modelBox = document.querySelector("#model");
-    const languageBox = document.querySelector("#language");
-
-    fetch("/api/models").then(r => r.json()).then(data => {
-      if (data.models && data.models.length) {
-        modelBox.replaceChildren(...data.models.map(name => {
-          const option = document.createElement("option");
-          option.value = name;
-          option.textContent = name;
-          return option;
-        }));
-        const best = ["gemma4:latest", "qwen3.5:4b"].find(name => data.models.includes(name));
-        if (best) modelBox.value = best;
-      }
-    }).catch(() => {});
-
-    form.addEventListener("submit", async event => {
-      event.preventDefault();
-      button.disabled = true;
-      result.replaceChildren();
-      statusBox.textContent = "Starting...";
-      try {
-        const response = await fetch("/api/generate", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ title: document.querySelector("#title").value, model: modelBox.value, language: languageBox.value, shots: Number(document.querySelector("#shots").value) })
-        });
-        let data = await response.json();
-        if (!response.ok) throw new Error(data.error || "Video generation failed.");
-        const jobUrl = `/api/status/${data.job_id}`;
-        while (true) {
-          await new Promise(resolve => setTimeout(resolve, 3000));
-          data = await (await fetch(jobUrl)).json();
-          if (data.state === "error") throw new Error(data.error);
-          if (data.state === "done") break;
-          statusBox.textContent = data.message;
-        }
-        const video = document.createElement("video");
-        video.controls = true;
-        video.src = data.video_url;
-        const links = document.createElement("div");
-        links.className = "links";
-        const storyLink = document.createElement("a");
-        storyLink.href = data.story_url;
-        storyLink.textContent = "Read the generated story";
-        storyLink.download = "";
-        links.append(storyLink);
-        result.append(video, links);
-        statusBox.textContent = `Finished: ${data.title}`;
-      } catch (error) {
-        statusBox.textContent = error.message;
-      } finally {
-        button.disabled = false;
-      }
-    });
-  </script>
-</body>
-</html>
-"""
-
 
 def _read_json(url: str, payload: dict[str, Any] | None = None, timeout: int = 20) -> dict[str, Any]:
     data = None if payload is None else json.dumps(payload).encode("utf-8")
@@ -323,16 +208,20 @@ def build_video_workflow(
     scene: dict[str, str] | None,
     index: int,
     reference: str | None = None,
+    quality: str = "standard",
+    lora: tuple[str, float] | None = None,
 ) -> dict[str, Any]:
     """Wan 2.1 VACE graph. Without a scene it renders one character portrait used as identity reference."""
     hero = story["characters"][0]["appearance"]
     style = "Photorealistic live-action movie, real human actor, 35mm film, natural skin texture, cinematic lighting. "
+    size = QUALITY[quality]
+    width, height, length = size["width"], size["height"], size["frames"]
     if scene is None:
         prompt = f"{style}{hero}. Full body, facing the camera, standing, plain white studio background."
-        width, height, length = CLIP_WIDTH, CLIP_HEIGHT, 1
+        length = 1
     else:
         prompt = f"{style}{hero}. {scene['visual']} Fast, energetic, natural motion, moving camera."
-        width, height, length = CLIP_WIDTH, CLIP_HEIGHT, CLIP_FRAMES
+    prompt = scene.get("prompt", prompt) if scene else prompt
     negative = (
         "cartoon, anime, illustration, painting, 3d render, static, still image, frozen, slow motion, "
         "text, subtitles, watermark, logo, deformed, extra fingers, extra limbs, blurry, low quality"
@@ -372,6 +261,9 @@ def build_video_workflow(
     if reference:
         workflow["reference"] = {"class_type": "LoadImage", "inputs": {"image": reference}}
         workflow["vace"]["inputs"]["reference_image"] = ["reference", 0]
+    if lora:
+        workflow["trained"] = {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["lora", 0], "lora_name": lora[0], "strength_model": lora[1]}}
+        workflow["model"]["inputs"]["model"] = ["trained", 0]
     return workflow
 
 
@@ -398,7 +290,21 @@ def _comfy_json(path: str, payload: dict[str, Any] | None = None, timeout: int =
     return result
 
 
-def _generate_frames(workflow: dict[str, Any], label: str, folder: Path) -> list[Path]:
+def split_workflow(workflow: dict[str, Any], latent_file: str) -> tuple[dict[str, Any], dict[str, Any]]:
+    """One prompt that samples and one that decodes, so the video model can leave the GPU in between."""
+    sampling = {name: node for name, node in workflow.items() if name not in ("decode", "save")}
+    sampling["latent"] = {"class_type": "SaveLatent", "inputs": {"samples": workflow["decode"]["inputs"]["samples"], "filename_prefix": "latents/studio"}}
+    decoding = {
+        "vae": workflow["vae"],
+        "load": {"class_type": "LoadLatent", "inputs": {"latent": latent_file}},
+        "decode": {**workflow["decode"], "inputs": {**workflow["decode"]["inputs"], "samples": ["load", 0]}},
+        "save": workflow["save"],
+    }
+    return sampling, decoding
+
+
+def _run_prompt(workflow: dict[str, Any], label: str, node: str, key: str) -> list[dict[str, str]]:
+    """Queue one ComfyUI prompt and return the files that `node` saved."""
     response = _comfy_json("/prompt", {"prompt": workflow})
     if response.get("error"):
         raise RuntimeError(f"ComfyUI rejected the video workflow: {response['error']}")
@@ -415,24 +321,58 @@ def _generate_frames(workflow: dict[str, Any], label: str, folder: Path) -> list
             status = candidate.get("status", {})
             if isinstance(status, dict) and status.get("status_str") == "error":
                 raise RuntimeError(f"ComfyUI failed to generate {label}: {status.get('messages', [])}"[:2000])
-            saved = (candidate.get("outputs") or {}).get("save", {}).get("images", [])
+            saved = (candidate.get("outputs") or {}).get(node, {}).get(key, [])
             if saved:
-                folder.mkdir(parents=True, exist_ok=True)
-                frames = []
-                for number, info in enumerate(saved):
-                    query = urllib.parse.urlencode(
-                        {key: info.get(key, "") for key in ("filename", "subfolder", "type")}
-                    )
-                    frame = folder / f"{number:04d}.png"
-                    try:
-                        with urllib.request.urlopen(f"{COMFY_URL}/view?{query}", timeout=120) as image_response:
-                            frame.write_bytes(image_response.read())
-                    except (urllib.error.URLError, TimeoutError) as exc:
-                        raise RuntimeError(f"Could not download the frames of {label}.") from exc
-                    frames.append(frame)
-                return frames
+                return saved
         threading.Event().wait(2)
     raise RuntimeError(f"ComfyUI did not finish {label} within 60 minutes.")
+
+
+def _free_comfy_memory() -> None:
+    request = urllib.request.Request(
+        f"{COMFY_URL}/free",
+        data=json.dumps({"unload_models": True, "free_memory": True}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        urllib.request.urlopen(request, timeout=60).close()  # replies with an empty body
+    except (urllib.error.URLError, TimeoutError) as exc:
+        raise RuntimeError("Could not ask ComfyUI to free the GPU before decoding.") from exc
+    threading.Event().wait(3)
+
+
+def _generate_frames(workflow: dict[str, Any], label: str, folder: Path) -> list[Path]:
+    # Sampling, /free and decoding stay in one turn, so /free never hits another job's render.
+    with gpu_turn():
+        return _render_frames(workflow, label, folder)
+
+
+def _render_frames(workflow: dict[str, Any], label: str, folder: Path) -> list[Path]:
+    latent_name = f"studio_{uuid.uuid4().hex}.latent"
+    sampling, decoding = split_workflow(workflow, latent_name)
+    info = _run_prompt(sampling, label, "latent", "latents")[0]
+    saved_latent = ROOT / "ComfyUI" / "output" / info.get("subfolder", "") / info["filename"]
+    loaded_latent = ROOT / "ComfyUI" / "input" / latent_name
+    try:
+        shutil.copyfile(saved_latent, loaded_latent)
+        _free_comfy_memory()
+        images = _run_prompt(decoding, label, "save", "images")
+    finally:
+        saved_latent.unlink(missing_ok=True)
+        loaded_latent.unlink(missing_ok=True)
+
+    folder.mkdir(parents=True, exist_ok=True)
+    frames = []
+    for number, info in enumerate(images):
+        query = urllib.parse.urlencode({key: info.get(key, "") for key in ("filename", "subfolder", "type")})
+        frame = folder / f"{number:04d}.png"
+        try:
+            with urllib.request.urlopen(f"{COMFY_URL}/view?{query}", timeout=120) as image_response:
+                frame.write_bytes(image_response.read())
+        except (urllib.error.URLError, TimeoutError) as exc:
+            raise RuntimeError(f"Could not download the frames of {label}.") from exc
+        frames.append(frame)
+    return frames
 
 
 def _upload_reference(image: Path, name: str) -> str:
@@ -449,14 +389,16 @@ def _upload_reference(image: Path, name: str) -> str:
     return response.json()["name"]
 
 
-def synthesize_voice(text: str, wav_path: Path, text_path: Path, language: str = "az") -> None:
+def synthesize_voice(
+    text: str, wav_path: Path, text_path: Path, language: str = "az", voice_dir: Path | None = None, seed: int = 0
+) -> None:
     text_path.write_text(text, encoding="utf-8")
     voice = LANGUAGES[language]["tts"]
-    if voice:
-        model_dir = ROOT / "tts_models" / voice
+    if voice_dir or voice:
+        model_dir = voice_dir or ROOT / "tts_models" / voice
         if not (model_dir / "model.safetensors").is_file():
             raise RuntimeError(f"The offline voice model is missing: {model_dir}. Run setup.ps1.")
-        command = [str(ROOT / "ComfyUI" / ".venv" / "Scripts" / "python.exe"), str(ROOT / "tts.py"), str(model_dir), str(text_path), str(wav_path)]
+        command = [str(ROOT / "ComfyUI" / ".venv" / "Scripts" / "python.exe"), str(ROOT / "tts.py"), str(model_dir), str(text_path), str(wav_path), str(seed)]
     else:
         ps_quote = lambda value: "'" + str(value).replace("'", "''") + "'"
         command = [
@@ -512,7 +454,11 @@ def encode_shot(frames: Path, voice: Path, clip: Path) -> None:
     )
 
 
-def render_video(story: dict[str, Any], project_dir: Path, language: str = "az", progress: Any = print) -> Path:
+def render_video(
+    story: dict[str, Any], project_dir: Path, language: str = "az", progress: Any = print,
+    quality: str = "standard", voice_dir: Path | None = None, lora: tuple[str, float] | None = None,
+    trigger: str = "",
+) -> Path:
     total = len(story["scenes"])
     with tempfile.TemporaryDirectory(prefix="story-render-") as temp_name:
         temp = Path(temp_name)
@@ -521,18 +467,18 @@ def render_video(story: dict[str, Any], project_dir: Path, language: str = "az",
         for index, scene in enumerate(story["scenes"]):
             voice = temp / f"voice-{index:02d}.wav"
             progress(f"Recording narration {index + 1}/{total}...")
-            synthesize_voice(scene["voiceover"], voice, temp / f"voice-{index:02d}.txt", language)
+            synthesize_voice(scene["voiceover"], voice, temp / f"voice-{index:02d}.txt", language, voice_dir)
             voices.append(voice)
 
         progress("Creating the main character...")
-        portrait = _generate_frames(build_video_workflow(story, None, -1), "the character", project_dir / "character")[0]
+        portrait = _generate_frames(build_video_workflow(story, None, -1, quality=quality, lora=lora), "the character", project_dir / "character")[0]
         reference = _upload_reference(portrait, f"{project_dir.name}.png")
 
         clips = []
         for index, scene in enumerate(story["scenes"]):
             progress(f"Filming shot {index + 1}/{total} (several minutes per shot)...")
             frames = project_dir / f"shot-{index + 1:02d}"
-            _generate_frames(build_video_workflow(story, scene, index, reference), f"shot {index + 1}", frames)
+            _generate_frames(build_video_workflow(story, {**scene, "visual": f"{trigger} {scene['visual']}".strip()}, index, reference, quality, lora), f"shot {index + 1}", frames)
             clip = project_dir / f"shot-{index + 1:02d}.mp4"
             encode_shot(frames, voices[index], clip)
             clips.append(clip)
@@ -578,38 +524,21 @@ def write_story_files(story: dict[str, Any], project_dir: Path) -> None:
 
 
 def create_project(
-    title: str, model: str, language: str = "az", shots: int = DEFAULT_SHOTS, progress: Any = print
+    title: str, model: str, language: str = "az", shots: int = DEFAULT_SHOTS, progress: Any = print, **options: Any
 ) -> tuple[str, dict[str, Any]]:
-    """The caller must hold GENERATION_LOCK."""
     require_video_generator()
     if model not in installed_models():
         raise RuntimeError(f"Model '{model}' is not installed in Ollama.")
     progress("Writing the script with Ollama...")
-    story = generate_story(title, model, language, shots)
+    with gpu_turn():
+        story = generate_story(title, model, language, shots)
     slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or "story"
     project_id = f"{slug}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     project_dir = OUTPUT_DIR / project_id
     project_dir.mkdir(parents=True, exist_ok=False)
     write_story_files(story, project_dir)
-    render_video(story, project_dir, language, progress)
+    render_video(story, project_dir, language, progress, **options)
     return project_id, story
-
-
-def run_job(job_id: str, title: str, model: str, language: str, shots: int) -> None:
-    job = JOBS[job_id]
-    try:
-        project_id, story = create_project(title, model, language, shots, lambda message: job.update(message=message))
-        job.update(
-            state="done",
-            title=story["title"],
-            video_url=f"/files/{project_id}/video.mp4",
-            story_url=f"/files/{project_id}/story.md",
-        )
-    except Exception as exc:  # the page must always learn why a job stopped
-        job.update(state="error", error=str(exc))
-        print(f"Job failed: {exc}")
-    finally:
-        GENERATION_LOCK.release()
 
 
 def missing_model_files() -> list[Path]:
@@ -674,111 +603,12 @@ def require_video_generator() -> None:
         raise RuntimeError("ComfyUI is online but has no usable CUDA GPU. Check the NVIDIA driver and ComfyUI setup.")
 
 
-class StudioHandler(BaseHTTPRequestHandler):
-    server_version = "LocalStoryStudio/1.0"
-
-    def _send_json(self, status: int, data: dict[str, Any]) -> None:
-        body = json.dumps(data, ensure_ascii=False).encode("utf-8")
-        self.send_response(status)
-        self.send_header("Content-Type", "application/json; charset=utf-8")
-        self.send_header("Content-Length", str(len(body)))
-        self.send_header("Cache-Control", "no-store")
-        self.end_headers()
-        self.wfile.write(body)
-
-    def do_GET(self) -> None:
-        if self.path == "/":
-            body = HTML.encode("utf-8")
-            self.send_response(200)
-            self.send_header("Content-Type", "text/html; charset=utf-8")
-            self.send_header("Content-Length", str(len(body)))
-            self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; media-src 'self'")
-            self.end_headers()
-            self.wfile.write(body)
-            return
-        if self.path == "/api/models":
-            try:
-                self._send_json(200, {"models": installed_models()})
-            except RuntimeError as exc:
-                self._send_json(503, {"error": str(exc), "models": []})
-            return
-        if self.path.startswith("/api/status/"):
-            job = JOBS.get(self.path.rsplit("/", 1)[1])
-            if job:
-                self._send_json(200, job)
-            else:
-                self._send_json(404, {"state": "error", "error": "Unknown job."})
-            return
-        match = re.fullmatch(r"/files/([a-z0-9-]+)/((?:video\.mp4)|(?:story\.md))", self.path)
-        if match:
-            file_path = OUTPUT_DIR / match.group(1) / match.group(2)
-            if file_path.is_file():
-                body = file_path.read_bytes()
-                content_type = "video/mp4" if file_path.suffix == ".mp4" else "text/markdown; charset=utf-8"
-                self.send_response(200)
-                self.send_header("Content-Type", content_type)
-                self.send_header("Content-Length", str(len(body)))
-                self.send_header("X-Content-Type-Options", "nosniff")
-                self.end_headers()
-                self.wfile.write(body)
-                return
-        self.send_error(404)
-
-    def do_POST(self) -> None:
-        if self.path != "/api/generate":
-            self.send_error(404)
-            return
-        try:
-            length = int(self.headers.get("Content-Length", "0"))
-            if not 0 < length <= MAX_REQUEST_BYTES:
-                self._send_json(400, {"error": "Request must contain a title and be under 16 KB."})
-                return
-            data = json.loads(self.rfile.read(length).decode("utf-8"))
-            if not isinstance(data, dict):
-                raise ValueError("Request body must be a JSON object.")
-            title = data.get("title")
-            model = data.get("model", DEFAULT_MODEL)
-            language = data.get("language", "az")
-            if not isinstance(title, str) or not title.strip() or len(title.strip()) > 160:
-                raise ValueError("Enter a story title between 1 and 160 characters.")
-            if not isinstance(model, str) or len(model) > 160:
-                raise ValueError("Select an installed local model.")
-            if not isinstance(language, str) or language not in LANGUAGES:
-                language = "az"
-            shots = data.get("shots", DEFAULT_SHOTS)
-            if not isinstance(shots, int) or not 3 <= shots <= 12:
-                raise ValueError("Choose between 3 and 12 shots.")
-            if not GENERATION_LOCK.acquire(blocking=False):
-                raise RuntimeError("A video is already being created. Please wait until it finishes.")
-            job_id = uuid.uuid4().hex
-            JOBS[job_id] = {"state": "running", "message": "Starting..."}
-            threading.Thread(target=run_job, args=(job_id, title.strip(), model, language, shots), daemon=True).start()
-            self._send_json(202, {"job_id": job_id})
-        except ValueError as exc:
-            self._send_json(400, {"error": str(exc)})
-        except RuntimeError as exc:
-            self._send_json(503, {"error": str(exc)})
-        except (urllib.error.URLError, OSError) as exc:
-            self._send_json(500, {"error": f"Local video generation failed: {exc}"})
-
-    def log_message(self, format_string: str, *args: Any) -> None:
-        print(f"[{self.log_date_time_string()}] {format_string % args}")
-
-
 def main() -> int:
     if "--check" in sys.argv:
         return check_setup()
-    OUTPUT_DIR.mkdir(exist_ok=True)
-    server = ThreadingHTTPServer((HOST, PORT), StudioHandler)
-    print(f"Local Story Studio is running at http://{HOST}:{PORT}")
-    print("Press Ctrl+C to stop.")
-    try:
-        server.serve_forever()
-    except KeyboardInterrupt:
-        print("\nStopping Local Story Studio.")
-    finally:
-        server.server_close()
-    return 0
+    from studio.server import serve
+
+    return serve(HOST, PORT)
 
 
 if __name__ == "__main__":

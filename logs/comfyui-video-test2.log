@@ -1,0 +1,59 @@
+Checkpoint files will always be loaded safely.
+Total VRAM 4096 MB, total RAM 32547 MB
+pytorch version: 2.6.0+cu124
+Set vram state to: NORMAL_VRAM
+Device: cuda:0 NVIDIA GeForce RTX 3050 Ti Laptop GPU : cudaMallocAsync
+Using pytorch attention
+Python version: 3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]
+ComfyUI version: 0.3.50
+ComfyUI frontend version: 1.23.4
+[Prompt Server] web root: C:\Users\User\Desktop\ai-test\my-project\ComfyUI\.venv\Lib\site-packages\comfyui_frontend_package\static
+
+Import times for custom nodes:
+   0.0 seconds: C:\Users\User\Desktop\ai-test\my-project\ComfyUI\custom_nodes\websocket_image_save.py
+
+setup plugin alembic.autogenerate.schemas
+setup plugin alembic.autogenerate.tables
+setup plugin alembic.autogenerate.types
+setup plugin alembic.autogenerate.constraints
+setup plugin alembic.autogenerate.defaults
+setup plugin alembic.autogenerate.comments
+setup plugin alembic.ext.checkconstraint_byname
+Context impl SQLiteImpl.
+Will assume non-transactional DDL.
+No target revision found.
+Starting server
+
+To see the GUI go to: http://127.0.0.1:8189
+got prompt
+Using pytorch attention in VAE
+Using pytorch attention in VAE
+VAE load device: cuda:0, offload device: cpu, dtype: torch.bfloat16
+Using scaled fp8: fp8 matrix mult: False, scale input: False
+Requested to load WanTEModel
+loaded completely 9.5367431640625e+25 6419.477203369141 True
+CLIP/text encoder model load device: cpu, offload device: cpu, current: cpu, dtype: torch.float16
+Requested to load WanVAE
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+model weight dtype torch.float16, manual cast: None
+model_type FLOW
+Requested to load WAN21_Vace
+loaded partially 1822.0999664306642 1822.0972900390625 713
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|#2        | 1/8 [00:01<00:13,  1.88s/it] 25%|##5       | 2/8 [00:03<00:09,  1.51s/it] 38%|###7      | 3/8 [00:04<00:06,  1.37s/it] 50%|#####     | 4/8 [00:05<00:05,  1.29s/it] 62%|######2   | 5/8 [00:06<00:03,  1.24s/it] 75%|#######5  | 6/8 [00:07<00:02,  1.22s/it] 88%|########7 | 7/8 [00:09<00:01,  1.22s/it]100%|##########| 8/8 [00:10<00:00,  1.20s/it]100%|##########| 8/8 [00:10<00:00,  1.28s/it]
+Requested to load WanVAE
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+Prompt executed in 68.65 seconds
+got prompt
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+Requested to load WAN21_Vace
+loaded partially 1092.920246430664 1092.9180908203125 735
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|#2        | 1/8 [00:18<02:08, 18.43s/it] 25%|##5       | 2/8 [00:36<01:50, 18.50s/it] 38%|###7      | 3/8 [00:55<01:32, 18.51s/it] 50%|#####     | 4/8 [01:22<01:27, 21.82s/it]

@@ -1,6 +1,6 @@
 import unittest
 
-from app import CLIP_FRAMES, build_video_workflow, validate_story
+from app import CLIP_FRAMES, build_video_workflow, split_workflow, validate_story
 
 
 class ValidateStoryTests(unittest.TestCase):
@@ -66,6 +66,14 @@ class ValidateStoryTests(unittest.TestCase):
         workflow = build_video_workflow(story, None, -1)
         self.assertEqual(workflow["vace"]["inputs"]["length"], 1)
         self.assertNotIn("reference", workflow)
+
+    def test_decoding_runs_in_its_own_prompt(self):
+        story = {"title": "T", "characters": [{"name": "Mara", "appearance": "Red scarf."}]}
+        sampling, decoding = split_workflow(build_video_workflow(story, {"visual": "Runs."}, 0), "x.latent")
+        self.assertNotIn("decode", sampling)
+        self.assertEqual(sampling["latent"]["inputs"]["samples"], ["trim", 0])
+        self.assertEqual(set(decoding), {"vae", "load", "decode", "save"})
+        self.assertEqual(decoding["decode"]["inputs"]["samples"], ["load", 0])
 
 
 if __name__ == "__main__":

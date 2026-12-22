@@ -1,0 +1,5 @@
+Traceback (most recent call last):
+  File "C:\Users\User\AppData\Local\Temp/claude/s/876196480828/scratchpad/e2e.py", line 7, in <module>
+    pid, story = app.create_project("Son qatar", "gemma4:latest", "az", 3, progress, "fast")
+                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+TypeError: create_project() takes from 2 to 5 positional arguments but 6 were given

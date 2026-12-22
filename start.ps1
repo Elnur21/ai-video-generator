@@ -1,4 +1,4 @@
-﻿$ErrorActionPreference = "Stop"
+$ErrorActionPreference = "Stop"
 $ProjectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $StudioPython = Join-Path $ProjectRoot ".venv\Scripts\python.exe"
 $ComfyRoot = Join-Path $ProjectRoot "ComfyUI"
@@ -67,15 +67,15 @@ try {
 
     $StudioPort = Get-NetTCPConnection -LocalPort 8765 -State Listen -ErrorAction SilentlyContinue
     if ($StudioPort) {
-        throw "Port 8765 is already in use. Close the other Local Story Studio instance before starting another."
+        throw "Port 8765 is already in use. Close the other Local AI Studio instance before starting another."
     }
 
-    Write-Host "Starting Local Story Studio at http://127.0.0.1:8765"
+    Write-Host "Starting Local AI Studio at http://127.0.0.1:8765"
     Write-Host "ComfyUI is available locally at http://127.0.0.1:8189"
     Write-Host "Press Ctrl+C to stop the studio."
     & $StudioPython (Join-Path $ProjectRoot "app.py")
     if ($LASTEXITCODE -ne 0) {
-        throw "Local Story Studio exited with code $LASTEXITCODE."
+        throw "Local AI Studio exited with code $LASTEXITCODE."
     }
 } finally {
     if ($ComfyStartedByScript -and $ComfyProcess) {

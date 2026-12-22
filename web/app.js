@@ -1,0 +1,358 @@
+const $ = (selector, root = document) => root.querySelector(selector);
+const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
+
+// Build elements without innerHTML, so text from models and file names can never run as code.
+function el(tag, attributes = {}, ...children) {
+  const node = document.createElement(tag);
+  for (const [key, value] of Object.entries(attributes)) {
+    if (value === null || value === undefined || value === false) continue;
+    if (key.startsWith("on")) node.addEventListener(key.slice(2), value);
+    else if (key in node && typeof value !== "string") node[key] = value;
+    else node.setAttribute(key === "className" ? "class" : key, value);
+  }
+  node.append(...children.flat().filter(child => child !== null && child !== undefined && child !== false));
+  return node;
+}
+
+async function api(path, options = {}) {
+  const headers = { "X-Studio": "1", ...options.headers };
+  let body = options.body;
+  if (options.json !== undefined) {
+    body = JSON.stringify(options.json);
+    headers["Content-Type"] = "application/json";
+  }
+  const response = await fetch(path, { method: options.method || (body ? "POST" : "GET"), headers, body });
+  const data = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
+  return data;
+}
+
+function banner(message) {
+  const box = $("#banner");
+  box.textContent = message || "";
+  box.hidden = !message;
+  if (message) box.scrollIntoView({ block: "nearest" });
+}
+
+const guard = work => async event => {
+  event?.preventDefault();
+  banner("");
+  try { await work(event); } catch (error) { banner(error.message); }
+};
+
+const state = { overview: null, kind: "audios", dataset: null, watched: {}, datasetJob: null, edited: false };
+const duration = seconds => seconds == null ? "–" : seconds < 90 ? `${Math.round(seconds)} s` : seconds < 5400 ? `${(seconds / 60).toFixed(1)} min` : `${(seconds / 3600).toFixed(1)} h`;
+
+// ---------------------------------------------------------------- navigation
+function showPage() {
+  const page = location.hash.slice(1) || "dashboard";
+  $$("[data-page]").forEach(section => section.hidden = section.dataset.page !== page);
+  $$("#nav a").forEach(link => link.classList.toggle("on", link.hash === `#${page}`));
+}
+addEventListener("hashchange", showPage);
+
+$$("[data-tabs]").forEach(bar => bar.addEventListener("click", event => {
+  const tab = event.target.dataset.tab;
+  if (!tab) return;
+  $$("button", bar).forEach(button => button.classList.toggle("on", button.dataset.tab === tab));
+  if (bar.dataset.tabs === "gen") $$("[data-pane]").forEach(pane => pane.hidden = pane.dataset.pane !== `gen:${tab}`);
+  else setKind(tab);
+}));
+
+// ---------------------------------------------------------------- overview
+function fill(select, options) {
+  const signature = JSON.stringify(options);
+  if (select.dataset.signature === signature) return;
+  const previous = select.value;
+  select.replaceChildren(...options.map(([value, label]) => el("option", { value }, label)));
+  select.dataset.signature = signature;
+  if (options.some(([value]) => value === previous)) select.value = previous;
+}
+
+function render(overview) {
+  state.overview = overview;
+  const { services, gpu, llms, models, jobs, training_ready: ready } = overview;
+  $("#services").replaceChildren(
+    ...[["Ollama", services.ollama], ["ComfyUI", services.comfyui]].map(([name, up]) =>
+      el("div", {}, el("span", { className: up ? "dot up" : "dot" }), `${name} ${up ? "online" : "offline"}`)));
+
+  const writers = llms.map(name => [name, name]);
+  $$(".llm-select").forEach(select => {
+    const first = !select.value;
+    fill(select, writers);
+    if (first) select.value = ["gemma4:latest", "qwen3.5:4b"].find(name => llms.includes(name)) || llms[0] || "";
+  });
+  $$(".vision-select").forEach(select => fill(select, llms.filter(n => /qwen3\.5|gemma[34]|llava|vision|-vl/i.test(n))
+    .sort((a, b) => b.startsWith("qwen") - a.startsWith("qwen")).map(n => [n, n])));
+  const choices = (kind, none) => [["", none], ...models[kind].flatMap(model =>
+    [...model.versions].reverse().map(v => [`${model.name}/${v.version}`, `${model.name} ${v.version}`]))];
+  $$(".voice-select").forEach(select => fill(select, choices("audios", "Standard Azerbaijani voice")));
+  $$(".video-select").forEach(select => fill(select, choices("videos", "Base video model")));
+
+  const count = kind => models[kind].reduce((sum, model) => sum + model.versions.length, 0);
+  const card = (label, value, note) => el("div", { className: "card" }, el("small", {}, label), el("strong", {}, value), el("small", {}, note));
+  const running = jobs.find(job => job.state === "running");
+  $("#stats").replaceChildren(
+    card("GPU memory", gpu ? `${(gpu.used_mb / 1024).toFixed(1)} / ${(gpu.total_mb / 1024).toFixed(1)} GB` : "no GPU", gpu ? `${gpu.load}% busy, ${gpu.temperature} °C` : ""),
+    card("Voice versions", count("audios"), `${models.audios.length} voice(s)`),
+    card("Video style versions", count("videos"), `${models.videos.length} style(s)`),
+    card("Running jobs", `${jobs.filter(j => j.state === "running").length} of 5`, `${jobs.filter(j => j.state === "queued").length} queued${running ? ` · ${running.message}` : ""}`));
+
+  const rows = jobs.filter(job => job.state === "done").slice(0, 12).map(job => {
+    const m = job.metrics;
+    const speed = [m.speed_x_realtime && `${m.speed_x_realtime}× real time`, m.seconds_per_step && `${m.seconds_per_step} s/step`,
+      m.realtime_factor && `voice ${m.realtime_factor} s per 1 s`].filter(Boolean).join(", ");
+    return el("tr", {}, el("td", {}, job.kind), el("td", {}, job.title), el("td", {}, duration(job.seconds)), el("td", {}, speed || "–"));
+  });
+  $("#speed").replaceChildren(el("tr", {}, ...["Job", "What", "Took", "Speed"].map(t => el("th", {}, t))), ...rows);
+
+  const missing = Object.entries(ready).filter(([, ok]) => !ok).map(([name]) => name.replaceAll("_", " "));
+  $("#upload-status").dataset.missing = missing.join(", ");
+  if (missing.length && location.hash === "#training") banner(`Not installed yet: ${missing.join(", ")}. Run setup_training.ps1.`);
+  renderModels(models);
+}
+
+// ---------------------------------------------------------------- jobs
+function jobCard(job) {
+  const active = job.state === "running" || job.state === "queued";
+  return el("div", { className: "panel" },
+    el("div", {}, el("span", { className: `badge ${job.state}` }, job.state), ` ${job.kind}: ${job.title}`),
+    el("p", { className: job.error ? "error" : "hint" }, job.error || job.message),
+    active && el("progress", job.progress == null ? {} : { value: job.progress, max: 1 }),
+    el("div", { className: "hint" }, job.seconds != null ? `Took ${duration(job.seconds)}. ` : "",
+      Object.entries(job.metrics || {}).filter(([, v]) => v !== null).map(([k, v]) => `${k.replaceAll("_", " ")}: ${v}`).join(" · ")),
+    active && el("button", { type: "button", onclick: guard(async () => { await api(`/api/jobs/${job.id}/cancel`, { method: "POST" }); refresh(); }) }, "Cancel"),
+    el("button", { type: "button", className: "link", onclick: guard(async event => {
+      const full = await api(`/api/jobs/${job.id}`);
+      event.target.replaceWith(el("pre", {}, full.log.map(line => `${duration(line.at).padStart(8)}  ${line.text}`).join("\n")));
+    }) }, "Show log"));
+}
+
+let jobSignature = "";
+function renderJobs(jobs) {
+  const signature = JSON.stringify(jobs.map(j => [j.id, j.state, j.message, j.progress]));
+  if (signature === jobSignature) return;  // keeps an opened log on screen
+  jobSignature = signature;
+  $("#job-list").replaceChildren(...(jobs.length ? jobs.map(jobCard) : [el("p", { className: "hint" }, "No jobs yet.")]));
+}
+
+function watch(slot, jobId) {
+  state.watched[slot] = jobId;
+  refresh();
+}
+
+async function updateWatched() {
+  for (const [slot, id] of Object.entries(state.watched)) {
+    const job = await api(`/api/jobs/${id}`);
+    const finished = !["running", "queued"].includes(job.state);
+    if (slot === "train") $("#train-job").replaceChildren(jobCard(job));
+    if (slot === "generate") showResult(job);
+    if (finished) {
+      delete state.watched[slot];
+      if (slot === "train" && state.dataset) await loadDataset(state.dataset);
+    }
+  }
+}
+
+function showResult(job) {
+  const box = $("#output");
+  if (job.state !== "done") { box.replaceChildren(el("h2", {}, "Result"), jobCard(job)); return; }
+  box.replaceChildren(el("h2", {}, job.result.title), el("video", { controls: true, src: job.result.video_url }),
+    el("p", {}, el("a", { href: job.result.video_url, download: "" }, "Download video"), " ",
+      job.result.story_url && el("a", { href: job.result.story_url, download: "" }, "Download script")),
+    el("p", { className: "hint" }, `Made in ${duration(job.seconds)}.`));
+}
+
+// ---------------------------------------------------------------- generator
+const values = form => {
+  const data = Object.fromEntries(new FormData(form));
+  $$("input[type=number]", form).forEach(input => data[input.name] = Number(input.value));
+  $$("input[type=checkbox]", form).forEach(input => data[input.name] = input.checked);
+  return data;
+};
+
+$("#story-form").addEventListener("submit", guard(async event => {
+  const data = values(event.target);
+  data.shots = Number(data.shots);
+  watch("generate", (await api("/api/generate/story", { json: data })).job_id);
+}));
+
+$("#clip-form").addEventListener("submit", guard(async event => {
+  watch("generate", (await api("/api/generate/clip", { json: values(event.target) })).job_id);
+}));
+
+$("#speak-form").addEventListener("submit", guard(async event => {
+  const button = $("button", event.target);
+  button.disabled = true;
+  try {
+    const result = await api("/api/speak", { json: values(event.target) });
+    $("#output").replaceChildren(el("h2", {}, "New voice line"), el("audio", { controls: true, src: result.audio_url }),
+      el("p", {}, el("a", { href: result.audio_url, download: "" }, "Download audio")),
+      el("p", { className: "hint" }, `${result.audio_seconds} s of speech made in ${result.took_seconds} s.`));
+  } finally { button.disabled = false; }
+}));
+
+// ---------------------------------------------------------------- datasets
+async function setKind(kind) {
+  state.kind = kind;
+  state.dataset = null;
+  $$("[data-only]").forEach(node => node.hidden = node.dataset.only !== kind);
+  $("#files").accept = kind === "audios" ? "audio/*,.opus,.wma,.flac,.m4a" : "video/*,.mkv";
+  $("#upload-hint").textContent = kind === "audios"
+    ? "One speaker, clean sound, no music. 5 minutes is the minimum for a noticeable change; 30 minutes or more is much better."
+    : "Short videos of the look, person or product you want. 20–50 clips of 4 seconds work well. Long videos are cut automatically.";
+  await loadDatasets();
+}
+
+async function loadDatasets(selected) {
+  const all = await api("/api/datasets");
+  const mine = all.filter(d => d.kind === state.kind);
+  fill($("#dataset-select"), mine.map(d => [d.id, `${d.name} (${d.items} clips)`]));
+  const id = selected || state.dataset || mine[0]?.id;
+  if (id) $("#dataset-select").value = id;
+  await loadDataset(mine.some(d => d.id === id) ? id : null);
+}
+
+async function loadDataset(id) {
+  state.dataset = id;
+  state.edited = false;
+  $("#dataset-tools").hidden = !id;
+  $("#review").hidden = true;
+  if (!id) return;
+  const data = await api(`/api/datasets/${id}`);
+  if (state.dataset !== id) return;
+  $("#dataset-info").textContent = `${data.files} file(s), ${data.new_files} not processed yet. ${data.used} of ${data.items} clips selected (${duration(data.seconds)}).`;
+  if (!data.item_list.length) return;
+  $("#review").hidden = false;
+  const media = item => `/media/datasets/${id}/${item.id}.${data.kind === "audios" ? "wav" : "mp4"}`;
+  $("#items").replaceChildren(...data.item_list.map(item => el("div", { className: "item", "data-id": item.id },
+    el("input", { type: "checkbox", checked: item.use, title: "Use for training", "aria-label": "Use for training" }),
+    el("div", {},
+      el(data.kind === "audios" ? "audio" : "video", { controls: true, preload: "none", src: media(item),
+        poster: data.kind === "videos" ? `/media/datasets/${id}/${item.id}.jpg` : null }),
+      el("div", { className: item.understood ? "meta" : "meta warn" },
+        `${item.source} · ${item.seconds}s · ${item.understood ? "understood" : "please check"}`),
+      item.speech ? el("div", { className: "meta" }, `Heard: ${item.speech}`) : null),
+    el("textarea", { rows: 2, lang: data.kind === "audios" ? "az" : "en", "aria-label": "Text of this clip",
+      oninput: () => state.edited = true }, item.text))));
+  $$("#items input").forEach(box => box.addEventListener("change", () => state.edited = true));
+}
+
+async function saveItems() {
+  if (!state.dataset || $("#review").hidden) return;
+  const items = $$("#items .item").map(row => ({ id: row.dataset.id, text: $("textarea", row).value, use: $("input", row).checked }));
+  await api(`/api/datasets/${state.dataset}/items`, { json: { items } });
+  state.edited = false;
+}
+
+$("#dataset-select").addEventListener("change", guard(async event => loadDataset(event.target.value)));
+$("#save-items").addEventListener("click", guard(async () => { await saveItems(); await loadDatasets(); }));
+
+$("#dataset-form").addEventListener("submit", guard(async event => {
+  const created = await api("/api/datasets", { json: { kind: state.kind, ...values(event.target) } });
+  event.target.reset();
+  await loadDatasets(created.id);
+}));
+
+$("#delete-dataset").addEventListener("click", guard(async () => {
+  if (!confirm("Delete this dataset and its recordings? Trained model versions are kept.")) return;
+  await api(`/api/datasets/${state.dataset}`, { method: "DELETE" });
+  state.dataset = null;
+  await loadDatasets();
+}));
+
+async function upload(files) {
+  const id = state.dataset;
+  const failed = [];
+  for (const [index, file] of [...files].entries()) {
+    $("#upload-status").textContent = `Uploading ${index + 1}/${files.length}: ${file.name}`;
+    try {
+      await api(`/api/datasets/${id}/files?name=${encodeURIComponent(file.name)}`,
+        { body: file, headers: { "Content-Type": "application/octet-stream" } });
+    } catch (error) { failed.push(`${file.name}: ${error.message}`); }
+  }
+  $("#upload-status").textContent = failed.length ? failed.join(" | ") : "Uploaded. Now press “Cut and transcribe”.";
+  await loadDatasets(id);
+}
+$("#files").addEventListener("change", guard(async event => { await upload(event.target.files); event.target.value = ""; }));
+const drop = $("#drop");
+drop.addEventListener("dragover", event => { event.preventDefault(); drop.classList.add("over"); });
+drop.addEventListener("dragleave", () => drop.classList.remove("over"));
+drop.addEventListener("drop", guard(async event => { drop.classList.remove("over"); await upload(event.dataTransfer.files); }));
+// A file dropped outside the box must not replace the page.
+addEventListener("dragover", event => event.preventDefault());
+addEventListener("drop", event => event.preventDefault());
+
+$("#prepare").addEventListener("click", guard(async () => {
+  if (!state.dataset) throw new Error("Create a dataset and upload files first.");
+  if (state.edited) await saveItems();
+  watch("train", (await api(`/api/datasets/${state.dataset}/prepare`,
+    { json: { whisper: $("#whisper").value, vision_model: $("#vision").value } })).job_id);
+}));
+
+for (const kind of ["audio", "video"]) {
+  $(`#train-${kind}`).addEventListener("submit", guard(async event => {
+    if (!state.dataset) throw new Error("Create a dataset and upload files first.");
+    await saveItems();
+    const data = { ...values(event.target), dataset: state.dataset };
+    if (kind === "video") { data.frames = Number(data.frames); data.vision_model = $("#vision").value; }
+    watch("train", (await api(`/api/train/${kind}`, { json: data })).job_id);
+  }));
+}
+
+// ---------------------------------------------------------------- models
+let modelSignature = "";
+function renderModels(models) {
+  const signature = JSON.stringify(models);
+  if (signature === modelSignature) return;
+  modelSignature = signature;
+  for (const kind of ["audios", "videos"]) {
+    const box = $(`#models-${kind}`);
+    if (!models[kind].length) { box.replaceChildren(el("p", { className: "hint" }, "Nothing trained yet.")); continue; }
+    box.replaceChildren(...models[kind].map(model => el("div", { className: "panel" },
+      el("h2", {}, model.name),
+      ...[...model.versions].reverse().map(v => {
+        const m = v.metrics || {};
+        const folder = `/media/models/${kind}/${model.name}/${v.version}`;
+        const summary = kind === "audios"
+          ? `score ${m.score} (before ${v.previous_score}) · text errors ${(m.cer * 100).toFixed(1)}% · voice similarity ${(m.similarity * 100).toFixed(0)}% · speed ${m.realtime_factor}`
+          : `test error ${m.val_loss} (before ${v.previous_loss}) · understanding ${m.understanding ?? "?"}/10 · ${m.seconds_per_step} s/step · trigger “${v.trigger}”`;
+        return el("div", {},
+          el("p", {}, el("b", {}, v.version), ` · ${new Date(v.created_at).toLocaleString()} · ${v.steps} steps`),
+          el("p", { className: "hint" }, summary),
+          kind === "audios"
+            ? el("audio", { controls: true, preload: "none", src: `${folder}/samples/sample-1.wav` })
+            : el("video", { controls: true, preload: "none", src: `${folder}/preview.mp4`, style: "max-width:380px" }),
+          el("div", {}, el("button", { type: "button", className: "link danger", onclick: guard(async () => {
+            if (!confirm(`Delete ${model.name} ${v.version}? This cannot be undone.`)) return;
+            await api(`/api/models/${kind}/${model.name}/${v.version}`, { method: "DELETE" });
+            refresh();
+          }) }, "Delete version")));
+      }))));
+  }
+}
+
+// ---------------------------------------------------------------- polling
+let timer;
+async function refresh() {
+  clearTimeout(timer);
+  try {
+    const overview = await api("/api/overview");
+    render(overview);
+    renderJobs(overview.jobs);
+    // After a page reload, pick up whatever is still running.
+    const active = overview.jobs.find(j => ["running", "queued"].includes(j.state));
+    if (active && !Object.values(state.watched).includes(active.id)) {
+      const slot = ["story", "clip"].includes(active.kind) ? "generate" : "train";
+      state.watched[slot] ??= active.id;
+    }
+    await updateWatched();
+  } catch (error) {
+    banner(`Cannot reach the studio: ${error.message}`);
+  }
+  timer = setTimeout(refresh, 3000);
+}
+
+showPage();
+setKind("audios").catch(error => banner(error.message));
+refresh();

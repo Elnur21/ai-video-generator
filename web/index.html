@@ -1,0 +1,179 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Local AI Studio</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <aside>
+    <div class="brand"><span class="logo">◆</span> Local AI Studio</div>
+    <nav id="nav">
+      <a href="#dashboard">Dashboard</a>
+      <a href="#generator">Video generator</a>
+      <a href="#training">AI model training</a>
+      <a href="#models">Models</a>
+      <a href="#jobs">Jobs</a>
+    </nav>
+    <div id="services" class="services"></div>
+  </aside>
+
+  <main>
+    <div id="banner" class="banner" hidden></div>
+
+    <!-- Dashboard -->
+    <section data-page="dashboard">
+      <h1>Dashboard</h1>
+      <div class="cards" id="stats"></div>
+      <div class="panel">
+        <h2>Speed</h2>
+        <p class="hint">How long recent jobs took. Voice speed is the time needed per second of speech (below 1 is faster than real time).</p>
+        <table id="speed"></table>
+      </div>
+    </section>
+
+    <!-- Video generator -->
+    <section data-page="generator">
+      <h1>Video generator</h1>
+      <div class="tabs" data-tabs="gen">
+        <button type="button" data-tab="story" class="on">Story film</button>
+        <button type="button" data-tab="clip">Single clip</button>
+        <button type="button" data-tab="speak">New voice line</button>
+      </div>
+
+      <div class="grid two">
+        <div>
+          <form class="panel" data-pane="gen:story" id="story-form">
+            <label>Story title<input name="title" maxlength="160" required placeholder="Sübh vaxtı son qatar"></label>
+            <div class="row">
+              <label>Language
+                <select name="language">
+                  <option value="az">Azərbaycanca</option><option value="tr">Türkçe</option><option value="en">English</option>
+                  <option value="ru">Русский</option><option value="fr">Français</option>
+                </select></label>
+              <label>Shots<select name="shots"><option>3</option><option selected>6</option><option>9</option><option>12</option></select></label>
+            </div>
+            <label>Script writer (Ollama)<select name="model" class="llm-select"></select></label>
+            <div class="row">
+              <label>Voice (Azerbaijani)<select name="voice" class="voice-select"></select></label>
+              <label>Video style<select name="video_model" class="video-select"></select></label>
+            </div>
+            <div class="row">
+              <label>Quality<select name="quality"><option value="draft">Draft (shortest, lowest quality)</option><option value="fast">Fast (640×368, about 2× faster)</option><option value="standard" selected>Standard (832×480)</option></select></label>
+              <label>Style strength<input name="strength" type="number" min="0" max="1.5" step="0.1" value="0.8"></label>
+            </div>
+            <button class="primary">Create film</button>
+          </form>
+
+          <form class="panel" data-pane="gen:clip" id="clip-form" hidden>
+            <label>Describe the scene (English works best)
+              <textarea name="prompt" rows="4" maxlength="800" required placeholder="A man in a blue coat runs along the Baku boulevard at sunset, handheld camera"></textarea></label>
+            <div class="row">
+              <label>Video style<select name="video_model" class="video-select"></select></label>
+              <label>Style strength<input name="strength" type="number" min="0" max="1.5" step="0.1" value="0.8"></label>
+            </div>
+            <label>Quality<select name="quality"><option value="draft" selected>Draft (shortest, lowest quality)</option><option value="fast">Fast (640×368)</option><option value="standard">Standard (832×480)</option></select></label>
+            <button class="primary">Film clip</button>
+          </form>
+
+          <form class="panel" data-pane="gen:speak" id="speak-form" hidden>
+            <label>Text in Azerbaijani<textarea name="text" rows="4" maxlength="600" required placeholder="Salam! Bu mənim yeni səsimdir."></textarea></label>
+            <div class="row">
+              <label>Voice<select name="voice" class="voice-select"></select></label>
+              <label>Variation (seed)<input name="seed" type="number" min="0" max="999999" value="0"></label>
+            </div>
+            <button class="primary">Generate voice</button>
+          </form>
+        </div>
+        <div class="panel" id="output"><h2>Result</h2><p class="hint">Your latest result appears here. Everything runs on this computer.</p></div>
+      </div>
+    </section>
+
+    <!-- Training -->
+    <section data-page="training">
+      <h1>AI model training</h1>
+      <div class="tabs" data-tabs="train">
+        <button type="button" data-tab="videos">Video training</button>
+        <button type="button" data-tab="audios" class="on">Audio training</button>
+      </div>
+
+      <div class="panel">
+        <h2><span class="step">1</span> Add recordings</h2>
+        <p class="hint" id="upload-hint"></p>
+        <div class="row end">
+          <label>Dataset<select id="dataset-select"></select></label>
+          <form id="dataset-form" class="row end"><label>New dataset<input name="name" maxlength="60" required placeholder="my-voice"></label><button>Create</button></form>
+        </div>
+        <div id="dataset-tools" hidden>
+          <label class="drop" id="drop">Drop files here or click to choose<input type="file" id="files" multiple hidden></label>
+          <div class="hint" id="upload-status"></div>
+          <div class="hint" id="dataset-info"></div>
+          <button type="button" class="link danger" id="delete-dataset">Delete this dataset</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2><span class="step">2</span> Cut and convert to text</h2>
+        <p class="hint">A local model cuts the files at pauses and writes down what it hears in Azerbaijani. Unclear parts are tried a second time.</p>
+        <div class="row end">
+          <label>Speech-to-text<select id="whisper"><option value="large-v3">Whisper large-v3 (most accurate Azerbaijani)</option><option value="turbo">Whisper turbo (much faster)</option></select></label>
+          <label data-only="videos">Clip describer (Ollama vision)<select id="vision" class="vision-select"></select></label>
+          <button type="button" class="primary" id="prepare">Cut and transcribe</button>
+        </div>
+        <div id="review" hidden>
+          <p class="hint"><b>Check the text before training.</b> Fix mistakes, especially ə, ı, ö, ü, ğ, ş, ç. Untick bad clips. The model learns exactly what is written here.</p>
+          <div class="items" id="items"></div>
+          <button type="button" id="save-items">Save corrections</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h2><span class="step">3</span> Train</h2>
+        <form id="train-audio" data-only="audios">
+          <p class="hint">Fine-tunes the Azerbaijani voice. After each round it speaks new sentences, a second model listens, and a version is saved only if it is better. If it is not understood, another round runs. Use only voices you have permission to copy.</p>
+          <div class="row">
+            <label>Voice name<input name="name" maxlength="40" required placeholder="narrator"></label>
+            <label>Steps per round<input name="steps" type="number" value="300" min="5" max="5000"></label>
+            <label>Max rounds<input name="rounds" type="number" value="4" min="1" max="10"></label>
+            <label>Batch size<input name="batch_size" type="number" value="6" min="1" max="16"></label>
+          </div>
+          <label class="check"><input type="checkbox" name="run_all_rounds"> Run all rounds, even after the voice is good enough</label>
+          <button class="primary">Start voice training</button>
+        </form>
+        <form id="train-video" data-only="videos">
+          <p class="hint">Teaches the video model a look, person or product (a LoRA). A version is saved only if it predicts unseen clips better, then a preview is rendered and checked by a vision model.</p>
+          <div class="row">
+            <label>Style name<input name="name" maxlength="40" required placeholder="our-product"></label>
+            <label>Trigger word<input name="trigger" maxlength="30" placeholder="(automatic)"></label>
+            <label>Training size<select name="size"><option value="small">256×256</option><option value="wide" selected>384×224</option><option value="large">480×272 (slow)</option></select></label>
+          </div>
+          <div class="row">
+            <label>Steps per round<input name="steps" type="number" value="400" min="5" max="5000"></label>
+            <label>Max rounds<input name="rounds" type="number" value="3" min="1" max="10"></label>
+            <label>Frames per clip<select name="frames"><option value="1">1 (look only, fastest)</option><option value="17" selected>17 (with motion)</option><option value="33">33 (slow)</option></select></label>
+          </div>
+          <button class="primary">Start video training</button>
+        </form>
+      </div>
+      <div id="train-job"></div>
+    </section>
+
+    <!-- Models -->
+    <section data-page="models">
+      <h1>Model versions</h1>
+      <p class="hint">Saved in <code>models/audios</code> and <code>models/videos</code>. A new version appears only when training improved the model.</p>
+      <h2>Voices</h2><div id="models-audios"></div>
+      <h2>Video styles</h2><div id="models-videos"></div>
+    </section>
+
+    <!-- Jobs -->
+    <section data-page="jobs">
+      <h1>Jobs</h1>
+      <p class="hint">Up to 5 jobs run at once while there is enough free RAM; the rest wait. Only one of them uses the GPU at a time.</p>
+      <div id="job-list"></div>
+    </section>
+  </main>
+  <script src="/app.js"></script>
+</body>
+</html>

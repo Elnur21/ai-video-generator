@@ -33,3 +33,31 @@ Using scaled fp8: fp8 matrix mult: False, scale input: False
 Requested to load WanTEModel
 loaded completely 9.5367431640625e+25 6419.477203369141 True
 CLIP/text encoder model load device: cpu, offload device: cpu, current: cpu, dtype: torch.float16
+Requested to load WanVAE
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+model weight dtype torch.float16, manual cast: None
+model_type FLOW
+Requested to load WAN21_Vace
+loaded partially 1836.499966430664 1836.49951171875 712
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|#2        | 1/8 [00:01<00:12,  1.72s/it] 25%|##5       | 2/8 [00:02<00:08,  1.37s/it] 38%|###7      | 3/8 [00:04<00:06,  1.33s/it] 50%|#####     | 4/8 [00:05<00:04,  1.25s/it] 62%|######2   | 5/8 [00:06<00:03,  1.21s/it] 75%|#######5  | 6/8 [00:07<00:02,  1.20s/it] 88%|########7 | 7/8 [00:08<00:01,  1.19s/it]100%|##########| 8/8 [00:09<00:00,  1.17s/it]100%|##########| 8/8 [00:09<00:00,  1.24s/it]
+Requested to load WanVAE
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+Prompt executed in 60.44 seconds
+got prompt
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+Requested to load WAN21_Vace
+loaded partially 128.0 127.99951171875 786
+  0%|          | 0/8 [00:00<?, ?it/s] 12%|#2        | 1/8 [00:42<05:00, 42.91s/it] 25%|##5       | 2/8 [01:26<04:18, 43.04s/it] 38%|###7      | 3/8 [02:09<03:35, 43.15s/it] 50%|#####     | 4/8 [02:52<02:52, 43.21s/it] 62%|######2   | 5/8 [03:35<02:09, 43.26s/it] 75%|#######5  | 6/8 [04:19<01:26, 43.29s/it] 88%|########7 | 7/8 [05:02<00:43, 43.35s/it]100%|##########| 8/8 [05:46<00:00, 43.36s/it]100%|##########| 8/8 [05:46<00:00, 43.27s/it]
+Requested to load WanVAE
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+Prompt executed in 00:12:22
