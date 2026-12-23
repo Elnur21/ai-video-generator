@@ -237,7 +237,7 @@ def build_video_workflow(
         "unet": {"class_type": "UNETLoader", "inputs": {"unet_name": VIDEO_MODEL, "weight_dtype": "default"}},
         "lora": {"class_type": "LoraLoaderModelOnly", "inputs": {"model": ["unet", 0], "lora_name": MOTION_LORA, "strength_model": LORA_STRENGTH}},
         "model": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["lora", 0], "shift": SHIFT}},
-        "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": TEXT_ENCODER, "type": "wan", "device": "cpu"}},
+        "clip": {"class_type": "StudioTextEncoder", "inputs": {"clip_name": TEXT_ENCODER}},
         "positive": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["clip", 0]}},
         # At CFG 1.0 the sampler never uses the negative prompt, so do not spend ~17 s encoding it.
         "negative": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["positive", 0]}} if CFG == 1.0
@@ -261,7 +261,7 @@ def build_video_workflow(
         "trim": {"class_type": "TrimVideoLatent", "inputs": {"samples": ["sample", 0], "trim_amount": ["vace", 3]}},
         "decode": {
             "class_type": "VAEDecodeTiled",
-            "inputs": {"samples": ["trim", 0], "vae": ["vae", 0], "tile_size": 256, "overlap": 64, "temporal_size": 32, "temporal_overlap": 8},
+            "inputs": {"samples": ["trim", 0], "vae": ["vae", 0], "tile_size": 384, "overlap": 64, "temporal_size": 4096, "temporal_overlap": 8},
         },
         "save": {"class_type": "SaveImage", "inputs": {"images": ["decode", 0], "filename_prefix": f"story_studio_{seed}_{index + 1:02d}"}},
     }
