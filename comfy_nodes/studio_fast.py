@@ -15,9 +15,8 @@ class _CachingVAE:
     def encode(self, pixels):
         if not bool((pixels == 0.5).all()):
             return self.vae.encode(pixels)
-        key = (tuple(pixels.shape), getattr(self.vae, "patcher", self.vae).__hash__())
+        key = tuple(pixels.shape)  # not the VAE object: it is reloaded between shots, the weights are the same file
         if key not in _CACHE:
-            _CACHE.clear()  # the VAE is reloaded for every shot, so older entries are never used again
             _CACHE[key] = self.vae.encode(pixels).cpu()
         return _CACHE[key].clone()
 

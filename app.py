@@ -239,7 +239,9 @@ def build_video_workflow(
         "model": {"class_type": "ModelSamplingSD3", "inputs": {"model": ["lora", 0], "shift": SHIFT}},
         "clip": {"class_type": "CLIPLoader", "inputs": {"clip_name": TEXT_ENCODER, "type": "wan", "device": "cpu"}},
         "positive": {"class_type": "CLIPTextEncode", "inputs": {"text": prompt, "clip": ["clip", 0]}},
-        "negative": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["clip", 0]}},
+        # At CFG 1.0 the sampler never uses the negative prompt, so do not spend ~17 s encoding it.
+        "negative": {"class_type": "ConditioningZeroOut", "inputs": {"conditioning": ["positive", 0]}} if CFG == 1.0
+        else {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["clip", 0]}},
         "vae": {"class_type": "VAELoader", "inputs": {"vae_name": VAE_MODEL}},
         "vace": {
             "class_type": VACE_NODE,

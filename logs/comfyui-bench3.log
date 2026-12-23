@@ -108,4 +108,13 @@ model weight dtype torch.float16, manual cast: None
 model_type FLOW
 Requested to load WAN21_Vace
 loaded partially 1107.3202616894532 1107.3199462890625 713
-  0%|          | 0/4 [00:00<?, ?it/s]
+  0%|          | 0/4 [00:00<?, ?it/s] 25%|##5       | 1/4 [00:18<00:55, 18.57s/it] 50%|#####     | 2/4 [00:36<00:36, 18.31s/it] 75%|#######5  | 3/4 [00:54<00:18, 18.27s/it]100%|##########| 4/4 [01:13<00:00, 18.25s/it]100%|##########| 4/4 [01:13<00:00, 18.29s/it]
+Prompt executed in 128.64 seconds
+got prompt
+Requested to load WanVAE
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+Requested to load WAN21_Vace
+loaded partially 1107.3202616894532 1107.3199462890625 713
+  0%|          | 0/4 [00:00<?, ?it/s] 25%|##5       | 1/4 [00:18<00:54, 18.07s/it] 50%|#####     | 2/4 [00:36<00:36, 18.15s/it] 75%|#######5  | 3/4 [00:54<00:18, 18.18s/it]100%|##########| 4/4 [01:12<00:00, 18.17s/it]100%|##########| 4/4 [01:12<00:00, 18.16s/it]
+Prompt executed in 96.17 seconds
