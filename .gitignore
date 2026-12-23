@@ -8,3 +8,5 @@ tts_models/
 backup_slideshow/
 models/
 data/
+logs/
+graphify-out/cache/

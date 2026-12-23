@@ -17,6 +17,7 @@ class _CachingVAE:
             return self.vae.encode(pixels)
         key = (tuple(pixels.shape), getattr(self.vae, "patcher", self.vae).__hash__())
         if key not in _CACHE:
+            _CACHE.clear()  # the VAE is reloaded for every shot, so older entries are never used again
             _CACHE[key] = self.vae.encode(pixels).cpu()
         return _CACHE[key].clone()
 

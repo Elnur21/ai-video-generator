@@ -40,7 +40,7 @@ const guard = work => async event => {
   try { await work(event); } catch (error) { banner(error.message); }
 };
 
-const state = { overview: null, kind: "audios", dataset: null, watched: {}, datasetJob: null, edited: false };
+const state = { overview: null, kind: "audios", dataset: null, watched: {}, offline: false };
 const duration = seconds => seconds == null ? "–" : seconds < 90 ? `${Math.round(seconds)} s` : seconds < 5400 ? `${(seconds / 60).toFixed(1)} min` : `${(seconds / 3600).toFixed(1)} h`;
 
 // ---------------------------------------------------------------- navigation
@@ -51,13 +51,14 @@ function showPage() {
 }
 addEventListener("hashchange", showPage);
 
-$$("[data-tabs]").forEach(bar => bar.addEventListener("click", event => {
+$$("[data-tabs]").forEach(bar => bar.addEventListener("click", guard(async event => {
   const tab = event.target.dataset.tab;
   if (!tab) return;
+  if (bar.dataset.tabs === "train") await saveItems();
   $$("button", bar).forEach(button => button.classList.toggle("on", button.dataset.tab === tab));
   if (bar.dataset.tabs === "gen") $$("[data-pane]").forEach(pane => pane.hidden = pane.dataset.pane !== `gen:${tab}`);
-  else setKind(tab);
-}));
+  else await setKind(tab);
+})));
 
 // ---------------------------------------------------------------- overview
 function fill(select, options) {
@@ -149,7 +150,8 @@ async function updateWatched() {
     if (slot === "generate") showResult(job);
     if (finished) {
       delete state.watched[slot];
-      if (slot === "train" && state.dataset) await loadDataset(state.dataset);
+      // Reloading would throw away corrections that are being typed; saving them reloads the list.
+      if (slot === "train" && state.dataset && !editedRows().length) await loadDataset(state.dataset);
     }
   }
 }
@@ -215,7 +217,7 @@ async function loadDatasets(selected) {
 
 async function loadDataset(id) {
   state.dataset = id;
-  state.edited = false;
+  $("#items").replaceChildren();
   $("#dataset-tools").hidden = !id;
   $("#review").hidden = true;
   if (!id) return;
@@ -233,22 +235,32 @@ async function loadDataset(id) {
       el("div", { className: item.understood ? "meta" : "meta warn" },
         `${item.source} · ${item.seconds}s · ${item.understood ? "understood" : "please check"}`),
       item.speech ? el("div", { className: "meta" }, `Heard: ${item.speech}`) : null),
-    el("textarea", { rows: 2, lang: data.kind === "audios" ? "az" : "en", "aria-label": "Text of this clip",
-      oninput: () => state.edited = true }, item.text))));
-  $$("#items input").forEach(box => box.addEventListener("change", () => state.edited = true));
+    el("textarea", { rows: 2, lang: data.kind === "audios" ? "az" : "en", "aria-label": "Text of this clip" }, item.text))));
 }
+
+for (const type of ["input", "change"]) {
+  $("#items").addEventListener(type, event => { event.target.closest(".item").dataset.edited = "1"; });
+}
+const editedRows = () => $$("#items .item[data-edited]");
 
 async function saveItems() {
-  if (!state.dataset || $("#review").hidden) return;
-  const items = $$("#items .item").map(row => ({ id: row.dataset.id, text: $("textarea", row).value, use: $("input", row).checked }));
+  // Only changed rows are sent, so a list loaded before a job finished cannot overwrite its results.
+  const rows = editedRows();
+  if (!state.dataset || !rows.length) return;
+  const items = rows.map(row => ({ id: row.dataset.id, text: $("textarea", row).value, use: $("input", row).checked }));
   await api(`/api/datasets/${state.dataset}/items`, { json: { items } });
-  state.edited = false;
+  rows.forEach(row => delete row.dataset.edited);
 }
 
-$("#dataset-select").addEventListener("change", guard(async event => loadDataset(event.target.value)));
+$("#dataset-select").addEventListener("change", guard(async event => {
+  const id = event.target.value;
+  try { await saveItems(); } catch (error) { event.target.value = state.dataset; throw error; }
+  await loadDataset(id);
+}));
 $("#save-items").addEventListener("click", guard(async () => { await saveItems(); await loadDatasets(); }));
 
 $("#dataset-form").addEventListener("submit", guard(async event => {
+  await saveItems();
   const created = await api("/api/datasets", { json: { kind: state.kind, ...values(event.target) } });
   event.target.reset();
   await loadDatasets(created.id);
@@ -262,6 +274,7 @@ $("#delete-dataset").addEventListener("click", guard(async () => {
 }));
 
 async function upload(files) {
+  await saveItems();
   const id = state.dataset;
   const failed = [];
   for (const [index, file] of [...files].entries()) {
@@ -285,7 +298,7 @@ addEventListener("drop", event => event.preventDefault());
 
 $("#prepare").addEventListener("click", guard(async () => {
   if (!state.dataset) throw new Error("Create a dataset and upload files first.");
-  if (state.edited) await saveItems();
+  await saveItems();
   watch("train", (await api(`/api/datasets/${state.dataset}/prepare`,
     { json: { whisper: $("#whisper").value, vision_model: $("#vision").value } })).job_id);
 }));
@@ -347,7 +360,10 @@ async function refresh() {
       state.watched[slot] ??= active.id;
     }
     await updateWatched();
+    if (state.offline) banner("");
+    state.offline = false;
   } catch (error) {
+    state.offline = true;
     banner(`Cannot reach the studio: ${error.message}`);
   }
   timer = setTimeout(refresh, 3000);

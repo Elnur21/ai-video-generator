@@ -86,4 +86,26 @@ model weight dtype torch.float16, manual cast: None
 model_type FLOW
 Requested to load WAN21_Vace
 loaded partially 1780.374981689453 1780.37255859375 700
+  0%|          | 0/4 [00:00<?, ?it/s] 25%|##5       | 1/4 [00:06<00:20,  6.69s/it] 50%|#####     | 2/4 [00:13<00:13,  6.58s/it] 75%|#######5  | 3/4 [00:19<00:06,  6.55s/it]100%|##########| 4/4 [00:26<00:00,  6.50s/it]100%|##########| 4/4 [00:26<00:00,  6.53s/it]
+Prompt executed in 82.61 seconds
+got prompt
+Using pytorch attention in VAE
+Using pytorch attention in VAE
+VAE load device: cuda:0, offload device: cpu, dtype: torch.bfloat16
+Requested to load WanVAE
+loaded partially 138.63750076293945 138.63739013671875 0
+Prompt executed in 18.45 seconds
+got prompt
+Using scaled fp8: fp8 matrix mult: False, scale input: False
+Requested to load WanTEModel
+loaded completely 9.5367431640625e+25 6419.477203369141 True
+CLIP/text encoder model load device: cpu, offload device: cpu, current: cpu, dtype: torch.float16
+0 models unloaded.
+loaded partially 138.63739023208618 138.63739013671875 0
+0 models unloaded.
+loaded partially 138.63739023208618 138.63739013671875 0
+model weight dtype torch.float16, manual cast: None
+model_type FLOW
+Requested to load WAN21_Vace
+loaded partially 1107.3202616894532 1107.3199462890625 713
   0%|          | 0/4 [00:00<?, ?it/s]

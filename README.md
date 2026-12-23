@@ -63,5 +63,5 @@ Everything listens on 127.0.0.1 only and works offline after setup.
 ## Tests
 
 ```powershell
-$env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m unittest tests/test_app.py tests/test_studio.py
+$env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m unittest tests/test_app.py tests/test_jobs.py tests/test_studio.py
 ```

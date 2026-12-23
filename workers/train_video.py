@@ -15,6 +15,7 @@ sys.path.insert(0, str(ROOT / "ComfyUI"))
 import numpy as np
 import torch
 from PIL import Image
+from safetensors import safe_open
 from safetensors.torch import load_file, save_file
 from torch.utils.checkpoint import checkpoint
 
@@ -175,6 +176,11 @@ def lora_state(loras):
     return state
 
 
+def lora_rank(path):
+    with safe_open(str(path), framework="pt") as file:
+        return next(file.get_slice(key).get_shape()[0] for key in file.keys() if key.endswith(".lora_down.weight"))
+
+
 def load_lora(loras, path):
     state = load_file(str(path))
     for name, layer in loras.items():
@@ -206,14 +212,18 @@ def main():
     train = list(zip(latents[:-held], contexts[:-held]))
     test = list(zip(latents[-held:], contexts[-held:]))
 
-    model, loras = load_model(config["rank"])
+    best_path = config.get("best_lora")
+    rank = config["rank"]
+    if best_path and lora_rank(best_path) != rank:  # training continues from that version, so its size decides
+        rank = lora_rank(best_path)
+        emit(message=f"Using rank {rank}, like the version this training continues from.")
+    model, loras = load_model(rank)
     emit(message="Measuring the starting quality...")
     for layer in loras.values():
         layer.enabled = False
     base_loss = validate(model, test, vace)
     for layer in loras.values():
         layer.enabled = True
-    best_path = config.get("best_lora")
     best_loss = base_loss
     if best_path:
         load_lora(loras, best_path)

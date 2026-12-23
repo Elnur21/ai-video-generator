@@ -223,6 +223,9 @@ class Handler(BaseHTTPRequestHandler):
         allowed = AUDIO_EXT if kind == "audios" else VIDEO_EXT
         length = int(self.headers.get("Content-Length", "0"))
         if suffix not in allowed:
+            # Closing with unread data resets the connection, and the browser would never see the reason.
+            while 0 < length <= MAX_UPLOAD and (chunk := self.rfile.read(min(length, 1 << 20))):
+                length -= len(chunk)
             raise ValueError(f"Unsupported file type. Use one of: {', '.join(sorted(allowed))}")
         if not 0 < length <= MAX_UPLOAD:
             raise ValueError("Files must be between 1 byte and 2 GB.")

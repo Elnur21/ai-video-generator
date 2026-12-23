@@ -116,8 +116,6 @@ class Job:
 
 
 def _worker_environment() -> dict[str, str]:
-    import os
-
     return {**os.environ, "PYTHONIOENCODING": "utf-8", "HF_HUB_OFFLINE": "1", "PYTORCH_CUDA_ALLOC_CONF": "expandable_segments:True"}
 
 
@@ -155,26 +153,33 @@ class JobQueue:
     def _dispatch(self) -> None:
         while True:
             with self.changed:
-                if self.waiting:
-                    reason = self._blocked()
-                    if reason:
-                        job = self.waiting[0]
-                        if job.data["message"] != reason:
-                            job.data["message"] = reason
-                            job.save()
-                    else:
-                        job = self.waiting.pop(0)
-                        self.running.add(job.id)
-                        job.data.update(state="running", message="Starting...")
-                        job.save()
-                        threading.Thread(target=self._run, args=(job,), daemon=True).start()
+                try:
+                    self._start_next()
+                except Exception:  # this thread must survive, or no job would ever start again
+                    traceback.print_exc()
                 self.changed.wait(timeout=3)  # one start per tick, so RAM use shows before the next
+
+    def _start_next(self) -> None:
+        if not self.waiting:
+            return
+        job = self.waiting[0]
+        reason = self._blocked()
+        if reason:
+            if job.data["message"] != reason:
+                job.data["message"] = reason
+                job.save()
+            return
+        self.waiting.pop(0)
+        self.running.add(job.id)
+        job.data.update(state="running", message="Starting...")
+        threading.Thread(target=self._run, args=(job,), daemon=True).start()
 
     def _run(self, job: Job) -> None:
         gpu.current.job_id, gpu.current.on_wait, gpu.current.on_ready = job.id, job.wait_for_gpu, job.got_gpu
         started = time.perf_counter()
         job._clock = started
         try:
+            job.save()
             result = job.run(job)
             job.data.update(state="done", result=result, progress=1.0)
         except Cancelled:
@@ -186,10 +191,12 @@ class JobQueue:
                 job.data.update(state="error", error=str(exc))
                 traceback.print_exc()
         job.data["seconds"] = round(time.perf_counter() - started, 1)
-        job.save()
-        with self.changed:
-            self.running.discard(job.id)
-            self.changed.notify()
+        try:
+            job.save()
+        finally:  # a full disk or locked file must not occupy a slot forever
+            with self.changed:
+                self.running.discard(job.id)
+                self.changed.notify()
 
     def cancel(self, job_id: str) -> None:
         with self.changed:

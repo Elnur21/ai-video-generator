@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import hashlib
+import http.client
 import json
 import re
 import shutil
@@ -17,6 +18,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from studio.common import slugify
 from studio.gpu import gpu_turn
 
 
@@ -24,11 +26,11 @@ ROOT = Path(__file__).resolve().parent
 OUTPUT_DIR = ROOT / "output"
 OLLAMA_URL = "http://127.0.0.1:11434"
 COMFY_URL = "http://127.0.0.1:8189"
-VOICEVOX_URL = "http://127.0.0.1:50021"
 VIDEO_MODEL = "wan2.1_vace_1.3B_fp16.safetensors"
 TEXT_ENCODER = "umt5_xxl_fp8_e4m3fn_scaled.safetensors"
 VAE_MODEL = "wan_2.1_vae.safetensors"
 MOTION_LORA = "Wan21_CausVid_bidirect2_T2V_1_3B_lora_rank32.safetensors"
+VACE_NODE = "StudioWanVace"  # comfy_nodes/studio_fast.py, installed by start.ps1
 MODEL_FILES = (
     ("diffusion_models", VIDEO_MODEL),
     ("text_encoders", TEXT_ENCODER),
@@ -66,25 +68,28 @@ LANGUAGES = {
     "fr": {"name": "French", "tts": "fra"},
 }
 
-def _read_json(url: str, payload: dict[str, Any] | None = None, timeout: int = 20) -> dict[str, Any]:
-    data = None if payload is None else json.dumps(payload).encode("utf-8")
+def _request_json(url: str, payload: dict[str, Any] | None, timeout: int, service: str, hint: str) -> dict[str, Any]:
     request = urllib.request.Request(
         url,
-        data=data,
+        data=None if payload is None else json.dumps(payload).encode("utf-8"),
         headers={"Content-Type": "application/json"},
         method="GET" if payload is None else "POST",
     )
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             result = json.loads(response.read().decode("utf-8"))
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise RuntimeError(
-            "Could not reach the local Ollama API at 127.0.0.1:11434. "
-            "Start Ollama and try again."
-        ) from exc
+    except urllib.error.HTTPError as exc:  # the service is up, but refused: its own explanation matters
+        detail = exc.read().decode("utf-8", errors="replace")[:2000]
+        raise RuntimeError(f"{service} rejected the request: {detail or exc.reason}") from exc
+    except (OSError, http.client.HTTPException, ValueError) as exc:  # URLError and timeouts are OSErrors
+        raise RuntimeError(f"Could not reach {service}. {hint}") from exc
     if not isinstance(result, dict):
-        raise RuntimeError("Ollama returned an unexpected response.")
+        raise RuntimeError(f"{service} returned an unexpected response.")
     return result
+
+
+def _read_json(url: str, payload: dict[str, Any] | None = None, timeout: int = 20) -> dict[str, Any]:
+    return _request_json(url, payload, timeout, "Ollama at 127.0.0.1:11434", "Start Ollama and try again.")
 
 
 def installed_models() -> list[str]:
@@ -237,7 +242,7 @@ def build_video_workflow(
         "negative": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["clip", 0]}},
         "vae": {"class_type": "VAELoader", "inputs": {"vae_name": VAE_MODEL}},
         "vace": {
-            "class_type": "StudioWanVace",  # comfy_nodes/studio_fast.py
+            "class_type": VACE_NODE,
             "inputs": {
                 "positive": ["positive", 0], "negative": ["negative", 0], "vae": ["vae", 0],
                 "width": width, "height": height, "length": length, "batch_size": 1, "strength": 1.0,
@@ -268,26 +273,9 @@ def build_video_workflow(
 
 
 def _comfy_json(path: str, payload: dict[str, Any] | None = None, timeout: int = 20) -> dict[str, Any]:
-    data = None if payload is None else json.dumps(payload).encode("utf-8")
-    request = urllib.request.Request(
-        f"{COMFY_URL}{path}",
-        data=data,
-        headers={"Content-Type": "application/json"},
-        method="GET" if payload is None else "POST",
+    return _request_json(
+        f"{COMFY_URL}{path}", payload, timeout, "ComfyUI at 127.0.0.1:8189", "Run setup.ps1, then start with start.ps1."
     )
-    try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
-            result = json.loads(response.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", errors="replace")[:2000]
-        raise RuntimeError(f"ComfyUI rejected the video workflow: {detail or exc.reason}") from exc
-    except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-        raise RuntimeError(
-            "Could not reach local ComfyUI at 127.0.0.1:8189. Run setup.ps1, then start with start.ps1."
-        ) from exc
-    if not isinstance(result, dict):
-        raise RuntimeError("ComfyUI returned an unexpected response.")
-    return result
 
 
 def split_workflow(workflow: dict[str, Any], latent_file: str) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -324,6 +312,8 @@ def _run_prompt(workflow: dict[str, Any], label: str, node: str, key: str) -> li
             saved = (candidate.get("outputs") or {}).get(node, {}).get(key, [])
             if saved:
                 return saved
+            if isinstance(status, dict) and status.get("completed"):
+                raise RuntimeError(f"ComfyUI finished {label} without saving any files.")
         threading.Event().wait(2)
     raise RuntimeError(f"ComfyUI did not finish {label} within 60 minutes.")
 
@@ -372,6 +362,10 @@ def _render_frames(workflow: dict[str, Any], label: str, folder: Path) -> list[P
         except (urllib.error.URLError, TimeoutError) as exc:
             raise RuntimeError(f"Could not download the frames of {label}.") from exc
         frames.append(frame)
+    # The project folder has its own copy now; without this ComfyUI/output grows with every shot.
+    for info in images:
+        if info.get("type") == "output":
+            (ROOT / "ComfyUI" / "output" / info.get("subfolder", "") / info["filename"]).unlink(missing_ok=True)
     return frames
 
 
@@ -419,7 +413,7 @@ def _wav_duration(path: Path) -> float:
 
 
 def _run_ffmpeg(arguments: list[str], label: str) -> None:
-    ffmpeg = shutil_which("ffmpeg")
+    ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
         raise RuntimeError("FFmpeg was not found. Run setup.ps1 again after installing it.")
     command = [ffmpeg, "-hide_banner", "-loglevel", "error", "-y", *arguments]
@@ -494,12 +488,6 @@ def render_video(
         return video_path
 
 
-def shutil_which(command: str) -> str | None:
-    import shutil
-
-    return shutil.which(command)
-
-
 def write_story_files(story: dict[str, Any], project_dir: Path) -> None:
     (project_dir / "story.json").write_text(
         json.dumps(story, ensure_ascii=False, indent=2) + "\n",
@@ -532,8 +520,7 @@ def create_project(
     progress("Writing the script with Ollama...")
     with gpu_turn():
         story = generate_story(title, model, language, shots)
-    slug = re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")[:48] or "story"
-    project_id = f"{slug}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
+    project_id = f"{slugify(title, 'story')}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     project_dir = OUTPUT_DIR / project_id
     project_dir.mkdir(parents=True, exist_ok=False)
     write_story_files(story, project_dir)
@@ -548,7 +535,7 @@ def missing_model_files() -> list[Path]:
 
 def check_setup() -> int:
     print(f"Python: {sys.version.split()[0]}")
-    print(f"FFmpeg: {shutil_which('ffmpeg') or 'MISSING'}")
+    print(f"FFmpeg: {shutil.which('ffmpeg') or 'MISSING'}")
     print(f"Output directory: {OUTPUT_DIR}")
     try:
         models = installed_models()
@@ -560,7 +547,7 @@ def check_setup() -> int:
     if DEFAULT_MODEL not in models:
         print(f"Required default model missing: {DEFAULT_MODEL}")
         return 1
-    if not shutil_which("ffmpeg"):
+    if not shutil.which("ffmpeg"):
         return 1
     for path in missing_model_files():
         print(f"Video model missing: {path}")
@@ -601,6 +588,8 @@ def require_video_generator() -> None:
         for device in devices
     ):
         raise RuntimeError("ComfyUI is online but has no usable CUDA GPU. Check the NVIDIA driver and ComfyUI setup.")
+    if VACE_NODE not in _comfy_json(f"/object_info/{VACE_NODE}"):
+        raise RuntimeError(f"ComfyUI was started without the studio's {VACE_NODE} node. Close ComfyUI, then run start.ps1.")
 
 
 def main() -> int:
