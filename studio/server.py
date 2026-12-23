@@ -314,7 +314,7 @@ class Handler(BaseHTTPRequestHandler):
             self.reply({"error": "Not found."}, 404)
 
     def style(self, data: dict) -> dict[str, Any]:
-        quality = data.get("quality", "standard")
+        quality = data.get("quality", "fast")
         if quality not in studio_video.QUALITY:
             raise ValueError("Unknown quality preset.")
         settings = {

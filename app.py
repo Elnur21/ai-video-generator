@@ -46,9 +46,9 @@ CLIP_WIDTH = 832
 CLIP_HEIGHT = 480
 CLIP_FRAMES = 81  # 5 seconds at 16 fps; Wan needs 4n+1 frames.
 CLIP_FPS = 16
-STEPS = 8
+STEPS = 4  # CausVid is a distilled LoRA: 4 steps at full strength
 CFG = 1.0
-LORA_STRENGTH = 0.6
+LORA_STRENGTH = 1.0
 SHIFT = 8.0
 DEFAULT_SHOTS = 6
 QUALITY = {
@@ -237,7 +237,7 @@ def build_video_workflow(
         "negative": {"class_type": "CLIPTextEncode", "inputs": {"text": negative, "clip": ["clip", 0]}},
         "vae": {"class_type": "VAELoader", "inputs": {"vae_name": VAE_MODEL}},
         "vace": {
-            "class_type": "WanVaceToVideo",
+            "class_type": "StudioWanVace",  # comfy_nodes/studio_fast.py
             "inputs": {
                 "positive": ["positive", 0], "negative": ["negative", 0], "vae": ["vae", 0],
                 "width": width, "height": height, "length": length, "batch_size": 1, "strength": 1.0,

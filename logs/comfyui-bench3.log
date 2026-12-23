@@ -1,0 +1,89 @@
+Checkpoint files will always be loaded safely.
+Total VRAM 4096 MB, total RAM 32547 MB
+pytorch version: 2.6.0+cu124
+Set vram state to: LOW_VRAM
+Device: cuda:0 NVIDIA GeForce RTX 3050 Ti Laptop GPU : cudaMallocAsync
+Using pytorch attention
+Python version: 3.11.9 (tags/v3.11.9:de54cf5, Apr  2 2024, 10:12:12) [MSC v.1938 64 bit (AMD64)]
+ComfyUI version: 0.3.50
+ComfyUI frontend version: 1.23.4
+[Prompt Server] web root: C:\Users\User\Desktop\ai-test\my-project\ComfyUI\.venv\Lib\site-packages\comfyui_frontend_package\static
+
+Import times for custom nodes:
+   0.0 seconds: C:\Users\User\Desktop\ai-test\my-project\ComfyUI\custom_nodes\websocket_image_save.py
+   0.0 seconds: C:\Users\User\Desktop\ai-test\my-project\ComfyUI\custom_nodes\studio_fast.py
+
+setup plugin alembic.autogenerate.schemas
+setup plugin alembic.autogenerate.tables
+setup plugin alembic.autogenerate.types
+setup plugin alembic.autogenerate.constraints
+setup plugin alembic.autogenerate.defaults
+setup plugin alembic.autogenerate.comments
+setup plugin alembic.ext.checkconstraint_byname
+Context impl SQLiteImpl.
+Will assume non-transactional DDL.
+No target revision found.
+Starting server
+
+To see the GUI go to: http://127.0.0.1:8189
+got prompt
+Using pytorch attention in VAE
+Using pytorch attention in VAE
+VAE load device: cuda:0, offload device: cpu, dtype: torch.bfloat16
+Using scaled fp8: fp8 matrix mult: False, scale input: False
+Requested to load WanTEModel
+loaded completely 9.5367431640625e+25 6419.477203369141 True
+CLIP/text encoder model load device: cpu, offload device: cpu, current: cpu, dtype: torch.float16
+Requested to load WanVAE
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+model weight dtype torch.float16, manual cast: None
+model_type FLOW
+Requested to load WAN21_Vace
+loaded partially 1163.4452616894532 1163.44287109375 703
+  0%|          | 0/4 [00:00<?, ?it/s] 25%|##5       | 1/4 [00:18<00:55, 18.60s/it] 50%|#####     | 2/4 [00:36<00:36, 18.35s/it] 75%|#######5  | 3/4 [00:55<00:18, 18.29s/it]100%|##########| 4/4 [01:13<00:00, 18.27s/it]100%|##########| 4/4 [01:13<00:00, 18.31s/it]
+Prompt executed in 125.11 seconds
+got prompt
+Using pytorch attention in VAE
+Using pytorch attention in VAE
+VAE load device: cuda:0, offload device: cpu, dtype: torch.bfloat16
+Requested to load WanVAE
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+Prompt executed in 38.49 seconds
+got prompt
+Using scaled fp8: fp8 matrix mult: False, scale input: False
+Requested to load WanTEModel
+loaded completely 9.5367431640625e+25 6419.477203369141 True
+CLIP/text encoder model load device: cpu, offload device: cpu, current: cpu, dtype: torch.float16
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+model weight dtype torch.float16, manual cast: None
+model_type FLOW
+Requested to load WAN21_Vace
+loaded partially 1107.3202616894532 1107.3199462890625 713
+  0%|          | 0/4 [00:00<?, ?it/s] 25%|##5       | 1/4 [00:18<00:55, 18.36s/it] 50%|#####     | 2/4 [00:36<00:36, 18.20s/it] 75%|#######5  | 3/4 [00:54<00:18, 18.17s/it]100%|##########| 4/4 [01:12<00:00, 18.15s/it]100%|##########| 4/4 [01:12<00:00, 18.18s/it]
+Prompt executed in 135.24 seconds
+got prompt
+Using pytorch attention in VAE
+Using pytorch attention in VAE
+VAE load device: cuda:0, offload device: cpu, dtype: torch.bfloat16
+Requested to load WanVAE
+0 models unloaded.
+loaded partially 128.0 127.9998779296875 0
+Prompt executed in 38.56 seconds
+got prompt
+Using scaled fp8: fp8 matrix mult: False, scale input: False
+Requested to load WanTEModel
+loaded completely 9.5367431640625e+25 6419.477203369141 True
+CLIP/text encoder model load device: cpu, offload device: cpu, current: cpu, dtype: torch.float16
+loaded completely 490.20000076293945 242.02829551696777 True
+model weight dtype torch.float16, manual cast: None
+model_type FLOW
+Requested to load WAN21_Vace
+loaded partially 1780.374981689453 1780.37255859375 700
+  0%|          | 0/4 [00:00<?, ?it/s]

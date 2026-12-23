@@ -14,6 +14,7 @@ if (-not (Test-Path $ComfyPython)) {
 }
 
 Set-Location $ProjectRoot
+Copy-Item (Join-Path $ProjectRoot "comfy_nodes\studio_fast.py") (Join-Path $ComfyRoot "custom_nodes") -Force
 try {
     $ComfyReady = $false
     try {
