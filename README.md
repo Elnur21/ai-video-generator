@@ -31,10 +31,12 @@ After an update of the studio, run `.\.venv\Scripts\python.exe -m pip install -r
 
 Once a day, at a random time in the window you choose, the studio thinks of a new topic, writes the story and films it. The studio must be running; a day when the computer is off is skipped. Everything is off by default. Switches on the **Management** page turn on the daily film, TikTok, YouTube and automatic sending; a switch is refused, with the reason, until what it needs is ready. Without automatic sending the film waits in the Library.
 
-- **TikTok**: needs your own app from developers.tiktok.com. Drafts arrive in your TikTok inbox and you finish the post there. Direct posts are visible to only you until TikTok audits the app, and TikTok does not accept audits for tools that only manage your own account.
-- **YouTube**: needs your own Google Cloud project with YouTube Data API v3 and a Desktop OAuth client. Set the consent screen to "In production", or the connection ends every 7 days.
+Both need your own free developer app. The steps, with links, are on the **Management** page. In short:
 
-Setup steps are on the Management page. YouTube uploads and direct TikTok posts are labelled as AI-made; for TikTok drafts, switch the label on yourself.
+- **YouTube**: Google Cloud project, switch on YouTube Data API v3, user type **Personal**, Desktop client. Google shows the client secret only once. With the user type External, press "Publish app", or the connection ends every 7 days.
+- **TikTok**: app in **Sandbox** mode with Login Kit and Content Posting API, redirect address `http://127.0.0.1:8765/tiktok/callback/`, and your account added under Target users. TikTok does not approve apps for private use. Without approval, direct posts are "Only me" and the account must be private; drafts wait in your TikTok inbox until you post them.
+
+**Test connection** on the Management page checks a connection without posting anything. YouTube uploads and direct TikTok posts are labelled as AI-made; for TikTok drafts, switch the label on yourself.
 
 ## Database
 
