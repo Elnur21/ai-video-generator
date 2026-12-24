@@ -120,7 +120,13 @@ def post(url, json=None, data=None, **_):
     }[path]})
 
 
+def get(url, **_):
+    assert url.startswith("https://open.tiktokapis.com/v2/user/info/")
+    return answer({"error": {"code": "ok"}, "data": {"user": {"display_name": "Test account"}}})
+
+
 requests.post = post
+requests.get = get
 requests.put = lambda *_, **__: answer({"id": "abc123", "status": {"privacyStatus": "private"}}, 201)
 
 server.serve("127.0.0.1", PORT)

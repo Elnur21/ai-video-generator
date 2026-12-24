@@ -28,6 +28,8 @@ PRIVACY = ("PUBLIC_TO_EVERYONE", "MUTUAL_FOLLOW_FRIENDS", "FOLLOWER_OF_CREATOR",
 SCOPES = {"draft": "video.upload", "direct": "video.publish"}
 WHOLE_UPLOAD = 50_000_000  # larger files are sent in chunks (TikTok allows 5 to 64 MB each)
 CHUNK = 10_000_000
+TRANSIENT = ("rate_limit_exceeded", "internal_error")
+CAPTION_UNITS = 2200  # counted in UTF-16, so an emoji is two
 POLL_SECONDS = 5
 POLL_LIMIT = 600
 EXPLAIN = {
@@ -40,6 +42,18 @@ EXPLAIN = {
     "privacy_level_option_mismatch": "This account does not allow the chosen audience.",
     "scope_not_authorized": "The TikTok connection lacks this permission. Connect again with it switched on.",
     "access_token_invalid": "TikTok no longer accepts the connection. Connect again.",
+    "invalid_client": "TikTok does not know these app keys. Copy the client key and secret again. A sandbox has its own keys.",
+    "access_denied": "The connection was not allowed on TikTok's page. Press Connect and choose Authorize. "
+                     "With a sandbox app, the account must first be added under Target users.",
+    "rate_limit_exceeded": "Too many requests to TikTok. Wait a minute and try again.",
+    "url_ownership_unverified": "TikTok wants the web addresses of your developer app verified first (URL properties in the TikTok portal).",
+    "file_format_check_failed": "TikTok does not accept the format of this video.",
+    "duration_check_failed": "The film is too short or too long for this TikTok account.",
+    "frame_rate_check_failed": "TikTok does not accept the frame rate of this video.",
+    "picture_size_check_failed": "TikTok does not accept the picture size of this video.",
+    "auth_removed": "The connection was removed in TikTok while the video was being processed. Connect again.",
+    "spam_risk": "TikTok's spam protection refused the post. Try again tomorrow.",
+    "spam_risk_text": "TikTok's spam protection refused the post text. Change it and try again.",
 }
 
 _lock = threading.RLock()  # a refresh token works once, so two jobs must never refresh together
@@ -97,9 +111,13 @@ def finish_login(query: dict[str, str]) -> None:
             raise ValueError("This TikTok sign-in has expired or was not started here. Press Connect again.")
         _pending.clear()
         if query.get("error") or not query.get("code"):
-            raise ValueError(f"TikTok did not connect: {query.get('error_description') or query.get('error') or 'no code received'}")
-        _store_token(_oauth("token", grant_type="authorization_code", code=query["code"], redirect_uri=REDIRECT_URI,
-                            code_verifier=pending["verifier"]))
+            raise ValueError(EXPLAIN.get(query.get("error", ""))
+                             or f"TikTok did not connect: {query.get('error_description') or query.get('error') or 'no code received'}")
+        result = _oauth("token", grant_type="authorization_code", code=query["code"], redirect_uri=REDIRECT_URI,
+                        code_verifier=pending["verifier"])
+        if not set(result.get("scope", "").split(",")) & set(SCOPES.values()):  # each permission can be refused on TikTok's page
+            raise ValueError("TikTok did not grant the upload permission. Connect again and leave it switched on.")
+        _store_token(result)
 
 
 def disconnect(forget_app: bool = False) -> None:
@@ -123,7 +141,7 @@ def _oauth(action: str, app: dict[str, Any] | None = None, **fields: str) -> dic
     except (requests.RequestException, ValueError):
         raise RuntimeError("Could not reach TikTok. Check the internet connection.") from None
     if result.get("error"):
-        raise TikTokError(str(result["error"]), f"TikTok refused the sign-in: {result.get('error_description') or result['error']}")
+        raise TikTokError(str(result["error"]), EXPLAIN.get(result["error"]) or f"TikTok refused the sign-in: {result.get('error_description') or result['error']}")
     if not answer.ok:
         raise RuntimeError(f"TikTok sign-in failed ({answer.status_code}).")
     return result
@@ -168,16 +186,26 @@ def access_token() -> str:
 def _call(path: str, payload: dict[str, Any] | None = None) -> dict[str, Any]:
     token = access_token()
     try:
-        answer = requests.post(f"{API}/post/publish/{path}/", json=payload or {}, timeout=60, headers={
-            "Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"})
+        if path == "user/info":
+            answer = requests.get(f"{API}/user/info/", params={"fields": "display_name"}, timeout=60, headers={"Authorization": f"Bearer {token}"})
+        else:
+            answer = requests.post(f"{API}/post/publish/{path}/", json=payload or {}, timeout=60, headers={
+                "Authorization": f"Bearer {token}", "Content-Type": "application/json; charset=UTF-8"})
         result = answer.json()
     except (requests.RequestException, ValueError):
         raise RuntimeError("Could not reach TikTok. Check the internet connection.") from None
     error = result.get("error") or {}
     code = error.get("code", "ok" if answer.ok else str(answer.status_code))
+    if code == "ok" and not answer.ok:
+        code = str(answer.status_code)
     if code != "ok":
         raise TikTokError(code, EXPLAIN.get(code) or f"TikTok refused: {error.get('message') or code}")
     return result.get("data") or {}
+
+
+def test() -> str:
+    """Ask TikTok whose account this is. Nothing is posted."""
+    return f"TikTok works. Connected account: {_call('user/info')['user']['display_name']}."
 
 
 def creator_info() -> dict[str, Any]:
@@ -238,6 +266,8 @@ def check_settings(settings: dict[str, Any]) -> None:
         raise ValueError(EXPLAIN["scope_not_authorized"])
     if settings["mode"] == "direct" and settings["privacy"] not in PRIVACY:
         raise ValueError("Choose who can see the video.")
+    if settings["mode"] == "direct" and len(settings.get("caption", "").encode("utf-16-le")) // 2 > CAPTION_UNITS:
+        raise ValueError(f"The post text is too long for TikTok ({CAPTION_UNITS} characters; an emoji counts as two).")
 
 
 def publish(job: Any, project_id: str, settings: dict[str, Any]) -> dict[str, Any]:
@@ -274,7 +304,13 @@ def publish(job: Any, project_id: str, settings: dict[str, Any]) -> dict[str, An
         job.update("TikTok is processing the video...", 0.75)
         deadline = time.monotonic() + POLL_LIMIT
         while time.monotonic() < deadline:
-            result = _call("status/fetch", {"publish_id": post["publish_id"]})
+            try:
+                result = _call("status/fetch", {"publish_id": post["publish_id"]})
+            except RuntimeError as exc:
+                # TikTok already has the video: a short network problem must not make this look failed and be sent twice.
+                if isinstance(exc, TikTokError) and exc.code not in TRANSIENT and not exc.code.startswith("5"):
+                    raise
+                result = {}
             if result.get("status") == "FAILED":
                 post["status"] = "failed"
                 reason = result.get("fail_reason") or "unknown reason"

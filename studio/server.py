@@ -27,6 +27,7 @@ WEB = ROOT / "web"
 MAX_JSON = 2_000_000
 MAX_UPLOAD = 2 * 1024**3
 JOBS: JobQueue
+notices: list[str] = []  # why a sign-in at TikTok or Google failed, for the next look at the Management page
 PUBLIC = {"home", "sign_in_file", "favicon", "session_state", "create_password", "sign_in"}  # everything else needs the sign-in
 QUIET = ("/api/overview", "/api/jobs/")  # asked every few seconds by an open page
 
@@ -570,7 +571,11 @@ def run_autopilot() -> Any:
 
 @panel.get("/api/management")
 def show_management() -> Any:
-    return management.page()
+    page = management.page()
+    if notices:
+        page["notice"] = notices.pop()
+        notices.clear()
+    return page
 
 
 @panel.post("/api/management/<any(switch, logging):what>")
@@ -609,10 +614,19 @@ def connect_youtube() -> Any:
     return {"url": youtube.begin_login()}
 
 
+@panel.post("/api/<any(tiktok, youtube):name>/test")
+def test_channel(name: str) -> dict[str, str]:
+    return {"message": management.CHANNELS[name].test()}
+
+
 @panel.get("/<any(tiktok, youtube):name>/callback/")
 def finish_login(name: str) -> Any:
-    management.CHANNELS[name].finish_login(request.args.to_dict())
-    log.info("%s was connected", name)
+    try:
+        management.CHANNELS[name].finish_login(request.args.to_dict())
+        log.info("%s was connected", name)
+    except (ValueError, RuntimeError) as exc:  # the browser is on this address now, so an API answer would be a dead end
+        log.warning("%s was not connected: %s", name, exc)
+        notices.append(str(exc))
     return redirect("/#management")
 
 

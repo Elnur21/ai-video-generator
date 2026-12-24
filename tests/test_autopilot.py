@@ -204,6 +204,46 @@ class TikTokTests(Folders):
         with self.assertRaisesRegex(ValueError, "permission"):
             tiktok.check_request(self.options())
 
+    def test_a_network_problem_while_processing_is_waited_out(self):
+        self.film(), self.connect()
+        real, failures = tiktok._call, [RuntimeError("offline"), tiktok.TikTokError("internal_error", "x"), tiktok.TikTokError("502", "x")]
+
+        def call(path, payload=None):
+            if path == "status/fetch" and failures:
+                raise failures.pop()
+            return real(path, payload)
+        with mock.patch.object(tiktok, "_call", side_effect=call):
+            result, _ = self.publish(self.options(), [{"status": "PUBLISH_COMPLETE"}])
+        self.assertEqual((result["status"], failures), ("posted", []))
+        with self.assertRaisesRegex(RuntimeError, "frame rate"):
+            self.publish(self.options(), [{"status": "FAILED", "fail_reason": "frame_rate_check_failed"}])
+
+    def test_a_refused_permission_does_not_connect(self):
+        tiktok.configure("key", "secret")
+        for reply, reason in (({"access_token": "a", "refresh_token": "r", "scope": "user.info.basic"}, "permission"),
+                              ({"error": "invalid_client"}, "does not know these app keys")):
+            state = parse_qs(urlsplit(tiktok.begin_login(False)).query)["state"][0]
+            with mock.patch("requests.post", return_value=answer(reply)), self.assertRaisesRegex((ValueError, RuntimeError), reason):
+                tiktok.finish_login({"state": state, "code": "c"})
+            self.assertFalse(tiktok.status()["connected"])
+        state = parse_qs(urlsplit(tiktok.begin_login(False)).query)["state"][0]
+        with self.assertRaisesRegex(ValueError, "Target users"):
+            tiktok.finish_login({"state": state, "error": "access_denied"})
+
+    def test_the_connection_test_names_the_account(self):
+        self.connect("user.info.basic,video.upload")
+        with mock.patch("requests.get", return_value=answer({"data": {"user": {"display_name": "Elçin"}}, "error": {"code": "ok"}})):
+            self.assertIn("Elçin", tiktok.test())
+        with mock.patch("requests.get", return_value=answer({"data": {}, "error": {"code": "access_token_invalid"}}, 401)), \
+                self.assertRaisesRegex(RuntimeError, "Connect again"):
+            tiktok.test()
+
+    def test_text_is_measured_as_tiktok_does(self):
+        self.connect()
+        tiktok.check_request(self.options(caption="ə" * 2000))
+        with self.assertRaisesRegex(ValueError, "too long"):
+            tiktok.check_request(self.options(caption="😀" * 1200))
+
     def test_library_ids_cannot_leave_the_output_folder(self):
         self.film()
         for bad in ("..", "../film-1", "film-1/..", "", "speech"):
@@ -220,7 +260,9 @@ class YouTubeTests(Folders):
             "access_token": "a", "refresh_token": "r", "expires_at": time.time() + expires}})
 
     def test_login_checks_state_and_needs_the_upload_permission(self):
-        youtube.configure("id", "secret")
+        with self.assertRaisesRegex(ValueError, "googleusercontent"):
+            youtube.configure("GOCSPX-secret", "secret")
+        youtube.configure("id.apps.googleusercontent.com", "secret")
         for scope, connected in (("openid", False), (youtube.SCOPE, True)):
             query = {k: v[0] for k, v in parse_qs(urlsplit(youtube.begin_login()).query).items()}
             with self.assertRaises(ValueError):
@@ -251,6 +293,7 @@ class YouTubeTests(Folders):
         start.headers["Location"] = "https://session"
 
         def put(url, data, headers, **_):
+            self.assertEqual(headers["Authorization"], "Bearer a")
             number[0] += 1
             span, total = headers["Content-Range"][6:].split("/")
             if span != "*":
@@ -281,6 +324,36 @@ class YouTubeTests(Folders):
 
     def test_lost_connections_resume_without_sending_twice(self):
         self.upload(drops=(2, 3, 5))
+
+    def test_an_expired_upload_and_a_busy_server(self):
+        self.film(), self.connect()
+        start, busy = answer({}), answer({}, 503)
+        start.headers["Location"], busy.headers["Retry-After"] = "https://session", "7"
+        with mock.patch("requests.post", return_value=start), mock.patch("requests.put", side_effect=[busy, answer({}, 404)]), \
+                mock.patch("time.sleep") as sleep, self.assertRaisesRegex(RuntimeError, "took too long"):
+            youtube.publish(FakeJob(), "film-1", self.settings)
+        sleep.assert_called_once_with(7)
+        self.assertEqual(library.films()[0]["posts"][0]["status"], "failed")
+
+    def test_limits_of_text_and_tags(self):
+        tags = youtube._tags(" ".join(f"#{letter * 90}" for letter in "abcdefgh") + " #" + "a" * 90)
+        self.assertEqual(len(tags), 5)
+        self.film(), self.connect()
+        with mock.patch.object(youtube, "_start_session", return_value="s") as start, mock.patch.object(youtube, "_upload", return_value={"id": "x"}):
+            youtube.publish(FakeJob(), "film-1", {**self.settings, "caption": "😀" * 2000})
+        self.assertEqual(len(start.call_args.args[0]["snippet"]["description"]), 1250)
+
+    def test_the_connection_test_sends_no_file(self):
+        self.connect()
+        start = answer({})
+        start.headers["Location"] = "https://session"
+        with mock.patch("requests.post", return_value=start) as post, mock.patch("requests.put") as put:
+            self.assertIn("works", youtube.test())
+        put.assert_not_called()
+        self.assertEqual(post.call_args.kwargs["json"]["status"]["privacyStatus"], "private")
+        off = answer({"error": {"message": "x", "errors": [{"reason": "accessNotConfigured"}]}}, 403)
+        with mock.patch("requests.post", return_value=off), self.assertRaisesRegex(RuntimeError, "Switch on 'YouTube Data API v3'"):
+            youtube.test()
 
     def test_refusals_are_explained(self):
         self.film(), self.connect()

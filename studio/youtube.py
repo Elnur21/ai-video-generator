@@ -33,6 +33,8 @@ EXPLAIN = {
     "youtubeSignupRequired": "This Google account has no YouTube channel yet. Create one on youtube.com first.",
     "uploadLimitExceeded": "This channel has reached YouTube's daily upload limit. Try again tomorrow.",
     "quotaExceeded": "Your Google Cloud app has used up today's YouTube quota. Try again tomorrow.",
+    "rateLimitExceeded": "Too many requests to YouTube. Wait a minute and try again.",
+    "authError": "Google no longer accepts the connection. Connect again.",
     "accessNotConfigured": "Switch on 'YouTube Data API v3' for your project in the Google Cloud console.",
     "insufficientPermissions": "The YouTube connection lacks the upload permission. Connect again and allow it.",
 }
@@ -54,6 +56,8 @@ def status() -> dict[str, Any]:
 def configure(client_id: str, client_secret: str) -> None:
     with _lock:
         data = _load()
+        if not client_id.endswith(".apps.googleusercontent.com"):
+            raise ValueError("This is not a Google client ID. It ends with .apps.googleusercontent.com")
         secret = client_secret or (data.get("client_secret", "") if data.get("client_id") == client_id else "")
         if not secret:
             raise ValueError("Enter the client secret of your Google app.")
@@ -72,7 +76,8 @@ def begin_login() -> str:
     challenge = base64.urlsafe_b64encode(hashlib.sha256(verifier.encode()).digest()).rstrip(b"=").decode()
     return AUTHORIZE_URL + "?" + urlencode({
         "client_id": data["client_id"], "response_type": "code", "redirect_uri": REDIRECT_URI, "scope": SCOPE, "state": state,
-        "code_challenge": challenge, "code_challenge_method": "S256", "access_type": "offline", "prompt": "consent",
+        "code_challenge": challenge, "code_challenge_method": "S256", "access_type": "offline",
+        "prompt": "select_account consent",  # choose the account or channel; consent also makes Google send a refresh token
     })
 
 
@@ -83,12 +88,15 @@ def finish_login(query: dict[str, str]) -> None:
                 query.get("state", "").encode(), pending["state"].encode()):
             raise ValueError("This YouTube sign-in has expired or was not started here. Press Connect again.")
         _pending.clear()
+        if query.get("error") == "access_denied":
+            raise ValueError("The connection was not allowed on Google's page. Press Connect and choose Allow. "
+                             "If Google blocked you: use the account that created the project, or add it as a test user.")
         if query.get("error") or not query.get("code"):
             raise ValueError(f"YouTube did not connect: {query.get('error') or 'no code received'}")
         result = _token(grant_type="authorization_code", code=query["code"], redirect_uri=REDIRECT_URI,
                         code_verifier=pending["verifier"])
         if SCOPE not in result.get("scope", "").split() or not result.get("refresh_token"):
-            raise ValueError("Google did not grant the upload permission. Connect again and tick it.")
+            raise ValueError("Google did not grant the upload permission. Connect again and tick it if Google shows a box.")
         _store(result)
 
 
@@ -117,6 +125,8 @@ def _token(**fields: str) -> dict[str, Any]:
         db.save("youtube", app)
         raise RuntimeError("The YouTube connection has expired. Connect again on the Management page. "
                            "(Google ends it after 7 days while your app's status is 'Testing'.)")
+    if result.get("error") == "invalid_client":
+        raise RuntimeError("Google does not know these app keys. Copy the client ID and secret again.")
     if not answer.ok or not result.get("access_token"):
         raise RuntimeError(f"Google refused the sign-in: {result.get('error_description') or result.get('error') or answer.status_code}")
     return result
@@ -137,6 +147,32 @@ def access_token() -> str:
         if token["expires_at"] - 300 < time.time():
             _store(_token(grant_type="refresh_token", refresh_token=token["refresh_token"]))
         return _load()["token"]["access_token"]
+
+
+def _start_session(body: dict[str, Any], size: int) -> str:
+    """The address the file is then sent to. No video exists on YouTube before the file has arrived there."""
+    try:
+        started = requests.post(UPLOAD_URL, params={"uploadType": "resumable", "part": ",".join(body)}, json=body, timeout=60, headers={
+            "Authorization": f"Bearer {access_token()}", "X-Upload-Content-Length": str(size), "X-Upload-Content-Type": "video/mp4"})
+    except requests.RequestException:
+        raise RuntimeError("Could not reach YouTube. Check the internet connection.") from None
+    if not started.ok or "Location" not in started.headers:
+        raise _refusal(started)
+    return started.headers["Location"]
+
+
+def test() -> str:
+    """Start an upload and never send the file: this checks the sign-in, the API switch and the channel together."""
+    _start_session({"snippet": {"title": "Connection test"}, "status": {"privacyStatus": "private"}}, 1000)
+    return "YouTube works: it accepts uploads from this studio. Nothing was uploaded."
+
+
+def _tags(caption: str) -> list[str]:
+    """The first hashtags; YouTube allows 500 characters for all together."""
+    tags = list(dict.fromkeys(re.findall(r"#(\w+)", caption)))[:10]
+    while len(",".join(tags)) > 500:
+        tags.pop()
+    return tags
 
 
 def _refusal(answer: requests.Response) -> RuntimeError:
@@ -171,10 +207,11 @@ def _upload(job: Any, video: Path, session: str) -> dict[str, Any]:
             job.update("Uploading to YouTube...", 0.05 + 0.9 * sent / size)
             handle.seek(sent)
             data = b"" if ask else handle.read(CHUNK)
+            token, wait = access_token(), 0.0  # asked each time, because a long upload can outlive one token
             span = f"bytes */{size}" if ask else f"bytes {sent}-{sent + len(data) - 1}/{size}"
             try:
                 answer = requests.put(session, data=data, timeout=600, allow_redirects=False,
-                                      headers={"Content-Range": span, "Content-Length": str(len(data)), "Content-Type": "video/mp4"})
+                                      headers={"Authorization": f"Bearer {token}", "Content-Range": span, "Content-Length": str(len(data)), "Content-Type": "video/mp4"})
             except requests.RequestException:  # its text holds the secret upload address
                 answer = None
             if answer is not None and answer.status_code in (200, 201):
@@ -186,12 +223,16 @@ def _upload(job: Any, video: Path, session: str) -> dict[str, Any]:
                 sent, ask = arrived, False
             elif answer is None or answer.status_code in (500, 502, 503, 504):
                 failures, ask = failures + 1, True
+                after = answer.headers.get("Retry-After", "") if answer is not None else ""
+                wait = min(int(after), 300) if after.isdigit() else 0.0
+            elif answer.status_code == 404:
+                raise RuntimeError("YouTube has closed this upload because it took too long. Send the film again.")
             else:
                 raise _refusal(answer)
             if failures >= ATTEMPTS:
                 raise RuntimeError("The upload to YouTube was interrupted too often.")
             if failures:
-                time.sleep(RETRY_SECONDS * 2 ** (failures - 1))
+                time.sleep(max(wait, RETRY_SECONDS * 2 ** (failures - 1)))
 
 
 def publish(job: Any, project_id: str, settings: dict[str, Any]) -> dict[str, Any]:
@@ -202,23 +243,17 @@ def publish(job: Any, project_id: str, settings: dict[str, Any]) -> dict[str, An
     clean = lambda text: re.sub(r"[<>]", "", text).strip()  # YouTube refuses these two characters
     title = clean((read_json(folder / "story.json", {}) or {}).get("title") or settings["caption"].split("\n")[0])[:100] or project_id
     body = {
-        "snippet": {"title": title, "description": clean(settings["caption"]), "tags": re.findall(r"#(\w+)", settings["caption"])[:10]},
+        "snippet": {"title": title, "description": clean(settings["caption"]).encode()[:5000].decode(errors="ignore"), "tags": _tags(settings["caption"])},
         "status": {"privacyStatus": settings["privacy"], "selfDeclaredMadeForKids": settings["kids"] == "yes", "containsSyntheticMedia": True},
         "paidProductPlacementDetails": {"hasPaidProductPlacement": False},
     }
     job.update("Contacting YouTube...", 0.02)
-    try:
-        started = requests.post(UPLOAD_URL, params={"uploadType": "resumable", "part": ",".join(body)}, json=body, timeout=60, headers={
-            "Authorization": f"Bearer {access_token()}", "X-Upload-Content-Length": str(video.stat().st_size), "X-Upload-Content-Type": "video/mp4"})
-    except requests.RequestException:
-        raise RuntimeError("Could not reach YouTube. Check the internet connection.") from None
-    if not started.ok or "Location" not in started.headers:
-        raise _refusal(started)
+    session = _start_session(body, video.stat().st_size)
 
     post = {"publish_id": secrets.token_hex(8), "platform": "YouTube", "at": now(), "mode": "upload", "privacy": settings["privacy"], "status": "sending"}
     library.record_post(project_id, post)
     try:
-        result = _upload(job, video, started.headers["Location"])
+        result = _upload(job, video, session)
         actual = (result.get("status") or {}).get("privacyStatus") or settings["privacy"]
         post.update(status="posted", privacy=actual, url=f"https://youtu.be/{result['id']}")
         note = "" if actual == settings["privacy"] else f" YouTube set it to {actual}, as your channel settings require."

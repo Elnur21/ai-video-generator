@@ -111,6 +111,7 @@ class Browser(unittest.TestCase):
         self.page.on("console", lambda message: message.type == "error" and "Failed to load resource" not in message.text and self.errors.append(message.text))
         self.answer_dialogs = True
         self.dialogs = []
+        self.login_answer = "code=c"
 
         def dialog(box):
             self.dialogs.append(box.message)
@@ -125,7 +126,7 @@ class Browser(unittest.TestCase):
     def approve(self, route, name):
         """The user presses Allow on the page of TikTok or Google."""
         self.login = {key: value[0] for key, value in parse_qs(urlsplit(route.request.url).query).items()}
-        target = f"{self.login['redirect_uri']}?code=c&state={self.login['state']}"
+        target = f"{self.login['redirect_uri']}?{self.login_answer}&state={self.login['state']}"
         route.fulfill(content_type="text/html", body=f"<script>location.href={json.dumps(target)}</script>")
 
     # -- helpers ---------------------------------------------------------------
@@ -155,7 +156,7 @@ class Browser(unittest.TestCase):
 
     def connect(self, name, direct=False):
         form = self.page.locator(f"#{name}-form")
-        form.locator("input").first.fill("MYKEY")
+        form.locator("input").first.fill("MYKEY.apps.googleusercontent.com")
         form.get_by_label("Client secret").fill("MYSECRET")
         if direct:
             form.get_by_label("Also ask for direct posting").check()
@@ -201,7 +202,7 @@ class PageTests(Browser):
         self.assertEqual(request.get(f"{self.url}/api/overview", headers={"Host": "evil.example"}).status, 403)
         self.assertEqual(request.get(f"{self.url}/files/../data/database.json").status, 404)
         self.assertEqual(request.get(f"{self.url}/files/..%2f..%2fapp.py").status, 404)
-        self.assertEqual(request.get(f"{self.url}/tiktok/callback/?code=c&state=wrong").status, 400)
+        self.assertEqual(request.get(f"{self.url}/api/tiktok/callback/?code=c&state=wrong").status, 404)
 
 
 class GeneratorTests(Browser):
@@ -333,6 +334,27 @@ class ManagementTests(Browser):
         expect(self.switch("YouTube")).not_to_be_checked()
         self.page.locator("#youtube-form").get_by_role("button", name="Remove keys").click()
         expect(self.page.locator("#youtube-state")).to_have_text("No keys saved.")
+
+    def test_a_refused_login_is_explained_and_can_be_repeated(self):
+        self.open("management")
+        for name, title, reason in (("tiktok", "TikTok", "Target users"), ("youtube", "YouTube", "test user")):
+            form = self.page.locator(f"#{name}-form")
+            form.locator("input").first.fill("MYKEY.apps.googleusercontent.com")
+            form.get_by_label("Client secret").fill("MYSECRET")
+            form.get_by_role("button", name="Save keys").click()
+            state = self.page.locator(f"#{name}-state")
+            expect(state).to_have_text("Keys saved, not connected yet.")
+            expect(form.get_by_role("button", name="Test connection")).to_be_hidden()
+            self.login_answer = "error=access_denied"
+            form.get_by_role("button", name="Connect", exact=True).click()
+            self.banner(reason)
+            expect(state).to_have_text("Keys saved, not connected yet.")
+            self.login_answer = "code=c"
+            form.get_by_role("button", name="Connect", exact=True).click()
+            expect(state).to_contain_text("Connected.")
+            form.get_by_role("button", name="Test connection").click()
+            expect(state).to_contain_text(f"{title} works")
+        self.assertEqual([entry["what"] for entry in self.sent()], ["upload"])  # only the start, no file
 
     def test_typed_keys_survive_switching_something(self):
         self.open("management")

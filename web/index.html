@@ -168,9 +168,14 @@
         <h2>TikTok credentials</h2>
         <p id="tiktok-state"></p>
         <form id="tiktok-form" data-channel="tiktok">
-          <p class="hint">1. On <b>developers.tiktok.com</b> create an app (platform: Desktop) with <b>Login Kit</b> and <b>Content Posting API</b>.<br>
-            2. Register this redirect address: <code id="tiktok-redirect"></code><br>
-            3. Save the app's keys here, then press Connect.</p>
+          <ol class="hint">
+            <li>Sign in at <a href="https://developers.tiktok.com/apps/" target="_blank" rel="noreferrer">developers.tiktok.com</a>, open <b>Manage apps</b> and press <b>Connect an app</b>.</li>
+            <li>Switch the toggle next to the app's name to <b>Sandbox</b> and press <b>Create Sandbox</b>. A sandbox needs no review by TikTok.</li>
+            <li>Choose the platform <b>Desktop</b> and add the products <b>Login Kit</b> and <b>Content Posting API</b>. TikTok also asks for a website, terms and privacy address that you can verify as yours.</li>
+            <li>In Login Kit, register exactly this redirect address for Desktop: <code id="tiktok-redirect"></code></li>
+            <li>Press <b>Apply changes</b>. Under <b>Sandbox settings, Target users</b>, add your TikTok account (this can take up to an hour).</li>
+            <li>Copy the sandbox's client key and secret here, press <b>Save keys</b>, then <b>Connect</b>, and authorize on TikTok's page.</li>
+          </ol>
           <div class="row">
             <label>Client key<input name="client_key" maxlength="100" required autocomplete="off"></label>
             <label>Client secret<input name="client_secret" type="password" maxlength="200" autocomplete="new-password"></label>
@@ -178,30 +183,36 @@
           <label class="check"><input type="checkbox" name="direct"> Also ask for direct posting (your app needs Direct Post switched on)</label>
           <button class="primary">Save keys</button>
           <button type="button" data-do="connect">Connect</button>
+          <button type="button" data-do="test" hidden>Test connection</button>
           <button type="button" class="link danger" data-do="disconnect">Disconnect</button>
           <button type="button" class="link danger" data-do="forget">Remove keys</button>
         </form>
-        <p class="hint">Until TikTok audits a developer app, its direct posts are visible to <b>only you</b> and the account must be private. TikTok's guidelines ask for the user's consent to each upload and do not accept audits for tools that only manage your own account, so drafts are the realistic way to public posts.</p>
+        <p class="hint">TikTok does not approve apps for private use, and an app without approval can post directly only as <b>Only me</b>, from an account set to private. A draft waits in your TikTok inbox until you post it yourself. If TikTok does not let you make it public there, download the film from the Library and post it by hand.</p>
       </div>
 
       <div class="panel">
         <h2>YouTube credentials</h2>
         <p id="youtube-state"></p>
         <form id="youtube-form" data-channel="youtube">
-          <p class="hint">1. On <b>console.cloud.google.com</b> create a project and switch on <b>YouTube Data API v3</b>.<br>
-            2. Set up the OAuth consent screen and set its status to <b>In production</b>. While it says Testing, Google ends the connection every 7 days.<br>
-            3. Create an OAuth client of type <b>Desktop app</b>, save its keys here, then press Connect.<br>
-            Google shows an “unverified app” warning for your own app; that is expected.</p>
+          <ol class="hint">
+            <li>Sign in at <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noreferrer">console.cloud.google.com</a> with the Google account of your channel and create a project.</li>
+            <li>Switch on <a href="https://console.cloud.google.com/apis/library/youtube.googleapis.com" target="_blank" rel="noreferrer">YouTube Data API v3</a> for it.</li>
+            <li>Open <a href="https://console.cloud.google.com/auth/overview/personal" target="_blank" rel="noreferrer">Google Auth Platform, Personal</a> and choose the user type <b>Personal</b>: only your own account can connect, without review, warning or 7-day limit. This cannot be changed later.</li>
+            <li>Under <b>Clients</b>, create a client of type <b>Desktop app</b>. Google shows the secret <b>only once</b>, so copy it at once.</li>
+            <li>Paste the client ID and secret here, press <b>Save keys</b>, then <b>Connect</b>, choose your account and press <b>Allow</b>.</li>
+          </ol>
+          <p class="hint">With the user type External instead, press <b>Publish app</b> under Audience. While it says Testing, the connection ends every 7 days. Google then also shows an “unverified app” warning; that is expected.</p>
           <div class="row">
             <label>Client ID<input name="client_id" maxlength="200" required autocomplete="off"></label>
             <label>Client secret<input name="client_secret" type="password" maxlength="200" autocomplete="new-password"></label>
           </div>
           <button class="primary">Save keys</button>
           <button type="button" data-do="connect">Connect</button>
+          <button type="button" data-do="test" hidden>Test connection</button>
           <button type="button" class="link danger" data-do="disconnect">Disconnect</button>
           <button type="button" class="link danger" data-do="forget">Remove keys</button>
         </form>
-        <p class="hint">The studio may only upload; it cannot read or delete anything on your channel. Uploads are marked as altered or synthetic (AI) content. Vertical films up to 3 minutes appear as Shorts.</p>
+        <p class="hint"><b>Test connection</b> starts an upload without sending a file; it may count as one of Google's 100 uploads a day. The studio may only upload; it cannot read or delete anything on your channel. Uploads are marked as altered or synthetic (AI) content. Vertical films up to 3 minutes appear as Shorts.</p>
       </div>
       </div>
 

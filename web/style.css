@@ -43,6 +43,8 @@ button.danger:hover { color: var(--bad); }
 .tabs button { background: none; border: 0; border-bottom: 2px solid transparent; border-radius: 0; color: var(--dim); }
 .tabs button.on { color: var(--text); border-bottom-color: var(--accent); font-weight: 600; }
 .hint { color: var(--dim); font-size: .88rem; line-height: 1.55; margin: 4px 0 12px; }
+ol.hint { padding-left: 20px; }
+.hint code { overflow-wrap: anywhere; }
 .step { display: inline-grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--accent); font-size: .8rem; margin-right: 8px; }
 .drop { border: 2px dashed var(--line); border-radius: 10px; padding: 26px; text-align: center; cursor: pointer; }
 .drop.over, .drop:hover { border-color: var(--accent); color: var(--text); }

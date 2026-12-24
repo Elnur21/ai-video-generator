@@ -543,15 +543,19 @@ function showManagement({ switches, database, tiktok, youtube, logging }) {
     form.elements.client_secret.placeholder = status.configured ? "(saved, leave empty to keep)" : "";
     $("[data-do=connect]", form).disabled = !status.configured;
     $("[data-do=connect]", form).textContent = status.connected ? "Connect again" : "Connect";
-    $("[data-do=disconnect]", form).hidden = !status.connected;
+    $("[data-do=disconnect]", form).hidden = $("[data-do=test]", form).hidden = !status.connected;
     $("[data-do=forget]", form).hidden = !status.configured;
-    text.textContent = status.connected ? `Connected.${name === "tiktok" ? ` Allowed: drafts${status.can.direct ? " and direct posts" : ""}.` : ""}`
+    text.textContent = status.connected ? `Connected.${name === "tiktok" ? ` Allowed: ${[status.can.draft && "drafts", status.can.direct && "direct posts"].filter(Boolean).join(" and ")}.` : ""}`
       : status.configured ? "Keys saved, not connected yet." : "No keys saved.";
     text.className = status.connected ? "good" : "warn";
   }
 }
 
-async function loadManagement() { showManagement(await api("/api/management")); }
+async function loadManagement() {
+  const page = await api("/api/management");
+  showManagement(page);
+  if (page.notice) banner(page.notice);
+}
 
 for (const [name, title] of [["tiktok", "TikTok"], ["youtube", "YouTube"]]) {
   const form = $(`#${name}-form`);
@@ -566,6 +570,13 @@ for (const [name, title] of [["tiktok", "TikTok"], ["youtube", "YouTube"]]) {
     if (action === "connect") {
       if (form.elements.client_secret.value) throw new Error("Save the keys first.");
       location.href = (await api(`/api/${name}/connect`, { json: { direct: Boolean(form.elements.direct?.checked) } })).url;
+      return;
+    }
+    if (action === "test") {
+      const text = $(`#${name}-state`);
+      text.textContent = "Testing…";
+      try { text.textContent = (await api(`/api/${name}/test`, { method: "POST" })).message; }
+      catch (error) { await loadManagement(); throw error; }
       return;
     }
     if (!confirm(action === "forget" ? `Remove the ${title} keys and the connection?` : `Disconnect ${title} from this studio?`)) return;

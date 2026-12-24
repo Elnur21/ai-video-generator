@@ -151,6 +151,14 @@ class ServerTests(unittest.TestCase):
         self.assertEqual([send("a.wav").json["name"], send("a.wav").json["name"]], ["a.wav", "a-2.wav"])
         self.assertEqual({file.name: file.stat().st_size for file in raw.iterdir()}, {"a.wav": 3_000_000, "a-2.wav": 3_000_000})
 
+    def test_a_failed_channel_login_returns_to_the_page_with_the_reason(self):
+        self.create()
+        for name in ("tiktok", "youtube"):
+            answer = self.send("GET", f"/{name}/callback/?error=access_denied&state=wrong")
+            self.assertEqual((answer.status_code, answer.headers["Location"]), (302, "/#management"))
+            self.assertIn("expired or was not started here", self.send("GET", "/api/management").json["notice"])
+            self.assertNotIn("notice", self.send("GET", "/api/management").json)  # shown once
+
     # -- logs ------------------------------------------------------------------
     def test_each_level_has_its_file_and_its_switch(self):
         self.create()
@@ -186,7 +194,7 @@ class ServerTests(unittest.TestCase):
             self.assertEqual(self.send("GET", "/api/overview").status_code, 500)
         self.assertIn("password was created", self.text("info"))
         self.assertIn("Wrong password.", self.text("warning"))
-        self.assertIn("/tiktok/callback/ 400", self.text("warning"))
+        self.assertIn("tiktok was not connected: This TikTok sign-in has expired", self.text("warning"))
         self.assertIn("Traceback", self.text("error"))
         self.assertIn("broken part", self.text("error"))
         everything = "".join(map(self.text, logs.LEVELS))
