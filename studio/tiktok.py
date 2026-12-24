@@ -1,6 +1,6 @@
 """TikTok: connect the user's own developer app and send finished films (Login Kit + Content Posting API).
 
-Keys and tokens stay in data/tiktok.json on this computer (data/ is not in git) and are never sent to the page.
+Keys and tokens are stored encrypted in MongoDB (see db.py) and are never sent to the page.
 TikTok answers some errors with HTTP 200, so the body is always checked.
 """
 from __future__ import annotations
@@ -18,10 +18,9 @@ from urllib.parse import urlencode
 
 import requests
 
-from . import library
-from .common import DATA, now, read_json, write_json
+from . import db, library, switches
+from .common import now
 
-FILE = DATA / "tiktok.json"
 REDIRECT_URI = "http://127.0.0.1:8765/tiktok/callback/"
 AUTHORIZE_URL = "https://www.tiktok.com/v2/auth/authorize/"
 API = "https://open.tiktokapis.com/v2"
@@ -48,7 +47,7 @@ _pending: dict[str, Any] = {}
 
 
 def _load() -> dict[str, Any]:
-    return read_json(FILE, {}) or {}
+    return db.load("tiktok")
 
 
 def status() -> dict[str, Any]:
@@ -69,7 +68,7 @@ def configure(client_key: str, client_secret: str) -> None:
         if not secret:
             raise ValueError("Enter the client secret of your TikTok app.")
         if (client_key, secret) != (data.get("client_key"), data.get("client_secret")):
-            write_json(FILE, {"client_key": client_key, "client_secret": secret})  # old tokens belong to the old app
+            db.save("tiktok", {"client_key": client_key, "client_secret": secret})  # old tokens belong to the old app
 
 
 def begin_login(direct: bool) -> str:
@@ -103,11 +102,11 @@ def finish_login(query: dict[str, str]) -> None:
                             code_verifier=pending["verifier"]))
 
 
-def disconnect() -> None:
+def disconnect(forget_app: bool = False) -> None:
     with _lock:
         data = _load()
         token = data.pop("token", None)
-        write_json(FILE, data)
+        db.save("tiktok", {} if forget_app else data)
         if token:
             try:
                 _oauth("revoke", data, token=token["access_token"])
@@ -139,7 +138,7 @@ class TikTokError(RuntimeError):
 def _store_token(result: dict[str, Any]) -> None:
     if not result.get("access_token") or not result.get("refresh_token"):
         raise RuntimeError("TikTok returned an incomplete sign-in.")
-    write_json(FILE, {**_load(), "token": {
+    db.save("tiktok", {**_load(), "token": {
         "access_token": result["access_token"], "refresh_token": result["refresh_token"],
         "open_id": result.get("open_id"), "scope": result.get("scope", ""),
         "expires_at": time.time() + int(result.get("expires_in", 0)),
@@ -151,7 +150,7 @@ def access_token() -> str:
     with _lock:
         token = _load().get("token")
         if not token:
-            raise RuntimeError("TikTok is not connected. Connect it on the Autopilot page.")
+            raise RuntimeError("TikTok is not connected. Connect it on the Management page.")
         if token["expires_at"] - 300 > time.time():
             return token["access_token"]
         try:
@@ -160,8 +159,8 @@ def access_token() -> str:
             if exc.code == "invalid_grant":
                 data = _load()
                 data.pop("token", None)
-                write_json(FILE, data)
-                raise RuntimeError("The TikTok connection has expired. Connect again on the Autopilot page.") from None
+                db.save("tiktok", data)
+                raise RuntimeError("The TikTok connection has expired. Connect again on the Management page.") from None
             raise
         return _load()["token"]["access_token"]
 
@@ -223,6 +222,12 @@ def _send_file(job: Any, video: Path, upload_url: str) -> None:
 
 
 def check_request(settings: dict[str, Any]) -> None:
+    if not switches.on("tiktok"):
+        raise ValueError("TikTok is switched off. Switch it on on the Management page.")
+    check_settings(settings)
+
+
+def check_settings(settings: dict[str, Any]) -> None:
     """Refuse early what TikTok would refuse after the upload."""
     current = status()
     if not current["connected"]:

@@ -33,6 +33,7 @@ if (-not (Test-Path $StudioPython)) {
 }
 & $StudioPython -m pip install --disable-pip-version-check -r (Join-Path $ProjectRoot "requirements.txt")
 Assert-LastCommand "Installing the studio dependencies failed."
+& (Join-Path $ProjectRoot "setup_database.ps1")
 
 # An existing ComfyUI folder is used as it is and never overwritten.
 if (-not (Test-Path (Join-Path $ComfyRoot "main.py"))) {

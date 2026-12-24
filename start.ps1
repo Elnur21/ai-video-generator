@@ -5,6 +5,8 @@ $ComfyRoot = Join-Path $ProjectRoot "ComfyUI"
 $ComfyPython = Join-Path $ComfyRoot ".venv\Scripts\python.exe"
 $ComfyProcess = $null
 $ComfyStartedByScript = $false
+$MongoServer = Join-Path $ProjectRoot "mongodb\mongod.exe"
+$MongoProcess = $null
 
 if (-not (Test-Path $StudioPython)) {
     throw "The studio environment is missing. Run .\setup.ps1 first."
@@ -16,6 +18,24 @@ if (-not (Test-Path $ComfyPython)) {
 Set-Location $ProjectRoot
 Copy-Item (Join-Path $ProjectRoot "comfy_nodes\studio_fast.py") (Join-Path $ComfyRoot "custom_nodes") -Force
 try {
+    # Settings, switches and credentials. A MongoDB that already runs on this port is used as it is.
+    if (Get-NetTCPConnection -LocalPort 27017 -State Listen -ErrorAction SilentlyContinue) {
+        Write-Host "Using the MongoDB that is already running on port 27017"
+    } elseif (Test-Path $MongoServer) {
+        $MongoData = Join-Path $ProjectRoot "data\mongodb"
+        $MongoLog = Join-Path $ProjectRoot "logs\mongodb.log"
+        New-Item -ItemType Directory -Path $MongoData, (Join-Path $ProjectRoot "logs") -Force | Out-Null
+        $MongoProcess = Start-Process -FilePath $MongoServer -PassThru -WindowStyle Hidden `
+            -ArgumentList "--dbpath `"$MongoData`" --bind_ip 127.0.0.1 --port 27017 --logpath `"$MongoLog`" --wiredTigerCacheSizeGB 0.25"
+        for ($Attempt = 0; $Attempt -lt 60; $Attempt++) {
+            Start-Sleep -Milliseconds 500
+            if ($MongoProcess.HasExited) { throw "MongoDB did not start. Review $MongoLog." }
+            if (Get-NetTCPConnection -LocalPort 27017 -State Listen -ErrorAction SilentlyContinue) { break }
+        }
+    } else {
+        Write-Warning "MongoDB is not installed. Run .\setup_database.ps1, or enter another database on the Management page."
+    }
+
     $ComfyReady = $false
     try {
         $null = Invoke-RestMethod -Uri "http://127.0.0.1:8189/system_stats" -TimeoutSec 3
@@ -84,5 +104,8 @@ try {
         if ($RunningProcess) {
             Stop-Process -Id $ComfyProcess.Id
         }
+    }
+    if ($MongoProcess -and -not $MongoProcess.HasExited) {
+        Stop-Process -Id $MongoProcess.Id  # confirmed writes are already in its journal
     }
 }

@@ -13,7 +13,8 @@
       <a href="#dashboard">Dashboard</a>
       <a href="#generator">Video generator</a>
       <a href="#library">Library</a>
-      <a href="#autopilot">Autopilot &amp; channels</a>
+      <a href="#autopilot">Autopilot</a>
+      <a href="#management">Management</a>
       <a href="#training">AI model training</a>
       <a href="#models">Models</a>
       <a href="#jobs">Jobs</a>
@@ -106,11 +107,10 @@
 
     <!-- Autopilot -->
     <section data-page="autopilot">
-      <h1>Autopilot &amp; channels</h1>
-      <form class="panel" id="autopilot-form">
+      <h1>Autopilot</h1>
+      <form class="panel" id="autopilot-form"><fieldset disabled>
         <h2>A film every day</h2>
         <p class="hint">Once a day, at a random time in this window, the studio thinks of a topic, writes the story and films it. The studio must be running. Filming takes a while, so the film is ready some time after the start.</p>
-        <label class="check"><input type="checkbox" name="enabled"> Make one film every day</label>
         <p class="hint" id="autopilot-next"></p>
         <div class="row">
           <label>Start after (hour)<input name="from_hour" type="number" min="0" max="23" value="10"></label>
@@ -132,17 +132,16 @@
         </div>
         <label class="check"><input type="checkbox" name="vertical" checked> Vertical 9:16</label>
         <label class="check"><input type="checkbox" name="captions" checked> Show the narration as captions</label>
-        <label>TikTok, when the film is ready
+        <p class="hint" id="autopilot-sends"></p>
+        <label>On TikTok
           <select name="delivery">
-            <option value="hold">Keep it in the Library; I check it and press Send</option>
             <option value="draft">Send it to my TikTok inbox as a draft; I finish the post in the app</option>
             <option value="direct">Post it on TikTok without asking me</option>
           </select></label>
         <div id="autopilot-direct" hidden></div>
         <div class="row">
-          <label>YouTube, when the film is ready
+          <label>On YouTube
             <select name="youtube">
-              <option value="off">Do not upload</option>
               <option value="private">Upload as private; I publish it myself</option>
               <option value="unlisted">Upload as unlisted</option>
               <option value="public">Publish for everyone without asking me</option>
@@ -151,45 +150,68 @@
         </div>
         <button class="primary">Save</button>
         <button type="button" id="autopilot-run">Make one now</button>
-      </form>
+      </fieldset></form>
+    </section>
 
+    <!-- Management -->
+    <section data-page="management">
+      <h1>Management</h1>
       <div class="panel">
-        <h2>TikTok connection</h2>
+        <h2>Features</h2>
+        <p class="hint">Everything is off until you switch it on. A feature can only be switched on when everything it needs is ready.</p>
+        <div id="switches"><p class="hint">Loading…</p></div>
+      </div>
+
+      <div id="channels" hidden>
+      <div class="panel">
+        <h2>TikTok credentials</h2>
         <p id="tiktok-state"></p>
-        <form id="tiktok-form">
+        <form id="tiktok-form" data-channel="tiktok">
           <p class="hint">1. On <b>developers.tiktok.com</b> create an app (platform: Desktop) with <b>Login Kit</b> and <b>Content Posting API</b>.<br>
             2. Register this redirect address: <code id="tiktok-redirect"></code><br>
-            3. Paste the app's keys here. They stay on this computer, unencrypted, in <code>data/tiktok.json</code>.</p>
+            3. Save the app's keys here, then press Connect.</p>
           <div class="row">
             <label>Client key<input name="client_key" maxlength="100" required autocomplete="off"></label>
-            <label>Client secret<input name="client_secret" type="password" maxlength="200" autocomplete="off" placeholder="(unchanged)"></label>
+            <label>Client secret<input name="client_secret" type="password" maxlength="200" autocomplete="new-password"></label>
           </div>
           <label class="check"><input type="checkbox" name="direct"> Also ask for direct posting (your app needs Direct Post switched on)</label>
-          <button class="primary">Save and connect</button>
-          <button type="button" class="link danger" id="tiktok-disconnect">Disconnect</button>
+          <button class="primary">Save keys</button>
+          <button type="button" data-do="connect">Connect</button>
+          <button type="button" class="link danger" data-do="disconnect">Disconnect</button>
+          <button type="button" class="link danger" data-do="forget">Remove keys</button>
         </form>
         <p class="hint">Until TikTok audits a developer app, its direct posts are visible to <b>only you</b> and the account must be private. TikTok's guidelines ask for the user's consent to each upload and do not accept audits for tools that only manage your own account, so drafts are the realistic way to public posts.</p>
       </div>
-    </section>
 
-    <!-- Autopilot, continued: YouTube -->
-    <section data-page="autopilot">
       <div class="panel">
-        <h2>YouTube connection</h2>
+        <h2>YouTube credentials</h2>
         <p id="youtube-state"></p>
-        <form id="youtube-form">
+        <form id="youtube-form" data-channel="youtube">
           <p class="hint">1. On <b>console.cloud.google.com</b> create a project and switch on <b>YouTube Data API v3</b>.<br>
             2. Set up the OAuth consent screen and set its status to <b>In production</b>. While it says Testing, Google ends the connection every 7 days.<br>
-            3. Create an OAuth client of type <b>Desktop app</b> and paste its keys here. They stay on this computer, unencrypted, in <code>data/youtube.json</code>.<br>
+            3. Create an OAuth client of type <b>Desktop app</b>, save its keys here, then press Connect.<br>
             Google shows an “unverified app” warning for your own app; that is expected.</p>
           <div class="row">
             <label>Client ID<input name="client_id" maxlength="200" required autocomplete="off"></label>
-            <label>Client secret<input name="client_secret" type="password" maxlength="200" autocomplete="off" placeholder="(unchanged)"></label>
+            <label>Client secret<input name="client_secret" type="password" maxlength="200" autocomplete="new-password"></label>
           </div>
-          <button class="primary">Save and connect</button>
-          <button type="button" class="link danger" id="youtube-disconnect">Disconnect</button>
+          <button class="primary">Save keys</button>
+          <button type="button" data-do="connect">Connect</button>
+          <button type="button" class="link danger" data-do="disconnect">Disconnect</button>
+          <button type="button" class="link danger" data-do="forget">Remove keys</button>
         </form>
         <p class="hint">The studio may only upload; it cannot read or delete anything on your channel. Uploads are marked as altered or synthetic (AI) content. Vertical films up to 3 minutes appear as Shorts.</p>
+      </div>
+      </div>
+
+      <div class="panel">
+        <h2>Database (MongoDB)</h2>
+        <p id="database-state"></p>
+        <form id="database-form">
+          <p class="hint">Switches, settings and credentials are stored here. Secrets and sign-ins are encrypted with your Windows account first, so on another computer they must be entered again. An empty database receives your current settings.</p>
+          <label>Address of another MongoDB<input name="url" type="password" maxlength="1000" autocomplete="new-password" placeholder="mongodb+srv://user:password@host/ (leave empty for the one on this computer)"></label>
+          <button>Test and use</button>
+        </form>
       </div>
     </section>
 

@@ -1,6 +1,6 @@
 """YouTube: connect the user's own Google Cloud app and upload finished films (YouTube Data API v3).
 
-Keys and tokens stay in data/youtube.json on this computer (data/ is not in git) and are never sent to the page.
+Keys and tokens are stored encrypted in MongoDB (see db.py) and are never sent to the page.
 """
 from __future__ import annotations
 
@@ -17,10 +17,9 @@ from urllib.parse import urlencode
 
 import requests
 
-from . import library
-from .common import DATA, now, read_json, write_json
+from . import db, library, switches
+from .common import now, read_json
 
-FILE = DATA / "youtube.json"
 REDIRECT_URI = "http://127.0.0.1:8765/youtube/callback/"
 AUTHORIZE_URL = "https://accounts.google.com/o/oauth2/v2/auth"
 OAUTH = "https://oauth2.googleapis.com"
@@ -43,7 +42,7 @@ _pending: dict[str, Any] = {}
 
 
 def _load() -> dict[str, Any]:
-    return read_json(FILE, {}) or {}
+    return db.load("youtube")
 
 
 def status() -> dict[str, Any]:
@@ -59,7 +58,7 @@ def configure(client_id: str, client_secret: str) -> None:
         if not secret:
             raise ValueError("Enter the client secret of your Google app.")
         if (client_id, secret) != (data.get("client_id"), data.get("client_secret")):
-            write_json(FILE, {"client_id": client_id, "client_secret": secret})
+            db.save("youtube", {"client_id": client_id, "client_secret": secret})
 
 
 def begin_login() -> str:
@@ -93,11 +92,11 @@ def finish_login(query: dict[str, str]) -> None:
         _store(result)
 
 
-def disconnect() -> None:
+def disconnect(forget_app: bool = False) -> None:
     with _lock:
         data = _load()
         token = data.pop("token", None)
-        write_json(FILE, data)
+        db.save("youtube", {} if forget_app else data)
     if token:
         try:
             requests.post(f"{OAUTH}/revoke", data={"token": token["refresh_token"]}, timeout=30)
@@ -115,8 +114,8 @@ def _token(**fields: str) -> dict[str, Any]:
         raise RuntimeError("Could not reach Google. Check the internet connection.") from None
     if result.get("error") == "invalid_grant" and fields["grant_type"] == "refresh_token":
         app.pop("token", None)
-        write_json(FILE, app)
-        raise RuntimeError("The YouTube connection has expired. Connect again on the Autopilot page. "
+        db.save("youtube", app)
+        raise RuntimeError("The YouTube connection has expired. Connect again on the Management page. "
                            "(Google ends it after 7 days while your app's status is 'Testing'.)")
     if not answer.ok or not result.get("access_token"):
         raise RuntimeError(f"Google refused the sign-in: {result.get('error_description') or result.get('error') or answer.status_code}")
@@ -126,7 +125,7 @@ def _token(**fields: str) -> dict[str, Any]:
 def _store(result: dict[str, Any]) -> None:
     data = _load()
     refresh = result.get("refresh_token") or (data.get("token") or {}).get("refresh_token")
-    write_json(FILE, {**data, "token": {"access_token": result["access_token"], "refresh_token": refresh,
+    db.save("youtube", {**data, "token": {"access_token": result["access_token"], "refresh_token": refresh,
                                         "expires_at": time.time() + int(result.get("expires_in", 0))}})
 
 
@@ -134,7 +133,7 @@ def access_token() -> str:
     with _lock:
         token = _load().get("token")
         if not token:
-            raise RuntimeError("YouTube is not connected. Connect it on the Autopilot page.")
+            raise RuntimeError("YouTube is not connected. Connect it on the Management page.")
         if token["expires_at"] - 300 < time.time():
             _store(_token(grant_type="refresh_token", refresh_token=token["refresh_token"]))
         return _load()["token"]["access_token"]
@@ -150,6 +149,12 @@ def _refusal(answer: requests.Response) -> RuntimeError:
 
 
 def check_request(settings: dict[str, Any]) -> None:
+    if not switches.on("youtube"):
+        raise ValueError("YouTube is switched off. Switch it on on the Management page.")
+    check_settings(settings)
+
+
+def check_settings(settings: dict[str, Any]) -> None:
     if not status()["connected"]:
         raise ValueError("Connect YouTube first.")
     if settings["privacy"] not in PRIVACY:

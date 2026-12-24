@@ -1,6 +1,6 @@
 """Schedule, topics, library and TikTok against a fake TikTok. Nothing leaves this computer."""
+import copy
 import hashlib
-import io
 import json
 import random
 import tempfile
@@ -14,8 +14,8 @@ from urllib.parse import parse_qs, urlsplit
 import requests
 
 import app
-from studio import autopilot, library, tiktok, youtube
-from studio.common import read_json, write_json
+from studio import autopilot, db, library, switches, tiktok, youtube
+from studio.common import write_json
 
 
 class FakeJob:
@@ -34,14 +34,24 @@ def answer(data, status=200):
     return response
 
 
+class FakeCollection(dict):
+    """Just enough of a MongoDB collection for db.load and db.save."""
+
+    def find_one(self, query):
+        return copy.deepcopy(self.get(query["_id"]))
+
+    def replace_one(self, query, data, upsert):
+        self[query["_id"]] = copy.deepcopy(data)
+
+
 class Folders(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
-        for target, name, value in ((library, "OUTPUT", self.root / "output"), (tiktok, "FILE", self.root / "tiktok.json"),
-                                    (autopilot, "FILE", self.root / "autopilot.json"), (tiktok, "POLL_SECONDS", 0),
-                                    (youtube, "FILE", self.root / "youtube.json"), (youtube, "RETRY_SECONDS", 0)):
+        self.stored = FakeCollection()
+        for target, name, value in ((library, "OUTPUT", self.root / "output"), (db, "_collection", lambda: self.stored),
+                                    (tiktok, "POLL_SECONDS", 0), (youtube, "RETRY_SECONDS", 0)):
             patcher = mock.patch.object(target, name, value)
             patcher.start()
             self.addCleanup(patcher.stop)
@@ -55,7 +65,7 @@ class Folders(unittest.TestCase):
 
 
 class ScheduleTests(Folders):
-    settings = {**autopilot.DEFAULTS, "enabled": True, "from_hour": 10, "to_hour": 12}
+    settings = {**autopilot.DEFAULTS, "from_hour": 10, "to_hour": 12}
 
     def test_the_time_is_random_but_inside_the_window(self):
         now = datetime(2026, 12, 24, 8)
@@ -68,7 +78,8 @@ class ScheduleTests(Folders):
         self.assertEqual(autopilot.next_time(self.settings, "2026-12-24", datetime(2026, 12, 24, 11)).day, 25)
 
     def test_exactly_one_film_a_day(self):
-        write_json(autopilot.FILE, {"settings": self.settings})
+        switches.write({"autopilot": True})
+        db.save("autopilot", {"settings": self.settings})
         now, runs = datetime(2026, 12, 24), []
         while now < datetime(2026, 12, 29):
             if autopilot.take_due(now):
@@ -77,12 +88,13 @@ class ScheduleTests(Folders):
         self.assertEqual([run.day for run in runs], [24, 25, 26, 27, 28])
 
     def test_days_when_the_computer_was_off_are_skipped(self):
-        write_json(autopilot.FILE, {"settings": self.settings, "next": "2026-12-20T11:00:00"})
+        switches.write({"autopilot": True})
+        db.save("autopilot", {"settings": self.settings, "next": "2026-12-20T11:00:00"})
         self.assertIsNone(autopilot.take_due(datetime(2026, 12, 24, 23)))
         self.assertEqual(autopilot.load()["next"][:10], "2026-12-25")
 
     def test_switched_off_never_runs(self):
-        write_json(autopilot.FILE, {"settings": {**self.settings, "enabled": False}, "next": "2026-12-24T11:00:00"})
+        db.save("autopilot", {"settings": self.settings, "next": "2026-12-24T11:00:00"})
         self.assertIsNone(autopilot.take_due(datetime(2026, 12, 24, 11, 30)))
 
     def test_topics_already_used_are_refused(self):
@@ -94,19 +106,21 @@ class ScheduleTests(Folders):
     def test_the_film_is_sent_only_when_asked(self):
         folder = self.film()
         (folder / "shot-01").mkdir()
-        for delivery, channel, sent in (("hold", "off", 0), ("draft", "off", 1), ("hold", "private", 1), ("draft", "public", 2)):
+        for on, sent in (((), []), (("tiktok_auto",), ["TikTok"]), (("youtube_auto",), ["YouTube"]), (("tiktok_auto", "youtube_auto"), ["TikTok", "YouTube"])):
+            switches.write({name: name in on for name in switches.NAMES})
             submit = mock.Mock()
             with mock.patch.object(app, "require_video_generator"), mock.patch.object(autopilot.tasks, "story", return_value={"project": "film-1"}), \
                     mock.patch.object(autopilot, "think_of_topic", return_value={"title": "Son qatar", "hashtags": ["kino"]}):
-                autopilot.make_film(FakeJob(), {**self.settings, "delivery": delivery, "youtube": channel}, submit)
-            self.assertEqual(submit.call_count, sent)
+                autopilot.make_film(FakeJob(), self.settings, submit)
+            self.assertEqual([call.args[1].split()[2] for call in submit.call_args_list], sent)
         self.assertIn("#kino", library.films()[0]["caption"])
         self.assertFalse((folder / "shot-01").exists())
 
 
 class TikTokTests(Folders):
     def connect(self, scope="user.info.basic,video.upload,video.publish", expires=9999):
-        write_json(tiktok.FILE, {"client_key": "key", "client_secret": "secret", "token": {
+        switches.write({"tiktok": True})
+        db.save("tiktok", {"client_key": "key", "client_secret": "secret", "token": {
             "access_token": "old", "refresh_token": "r1", "scope": scope, "expires_at": time.time() + expires, "refresh_expires_at": time.time() + 9999}})
 
     def options(self, **changes):
@@ -132,7 +146,7 @@ class TikTokTests(Folders):
         fresh = {"access_token": "new", "refresh_token": "r2", "expires_in": 7200, "refresh_expires_in": 99999, "scope": "video.upload"}
         with mock.patch("requests.post", return_value=answer(fresh)):
             self.assertEqual(tiktok.access_token(), "new")
-        self.assertEqual(read_json(tiktok.FILE)["token"]["refresh_token"], "r2")
+        self.assertEqual(db.load("tiktok")["token"]["refresh_token"], "r2")
 
     def test_an_error_with_status_200_disconnects_an_expired_login(self):
         self.connect(expires=0)
@@ -201,7 +215,8 @@ class YouTubeTests(Folders):
     settings = {"privacy": "public", "kids": "no", "caption": "Son <qatar>\n#kino #baki"}
 
     def connect(self, expires=9999):
-        write_json(youtube.FILE, {"client_id": "id", "client_secret": "secret", "token": {
+        switches.write({"youtube": True})
+        db.save("youtube", {"client_id": "id", "client_secret": "secret", "token": {
             "access_token": "a", "refresh_token": "r", "expires_at": time.time() + expires}})
 
     def test_login_checks_state_and_needs_the_upload_permission(self):
@@ -222,7 +237,7 @@ class YouTubeTests(Folders):
         self.connect(expires=0)
         with mock.patch("requests.post", return_value=answer({"access_token": "b", "expires_in": 3600})):
             self.assertEqual(youtube.access_token(), "b")
-        self.assertEqual(read_json(youtube.FILE)["token"]["refresh_token"], "r")
+        self.assertEqual(db.load("youtube")["token"]["refresh_token"], "r")
         self.connect(expires=0)
         with mock.patch("requests.post", return_value=answer({"error": "invalid_grant"}, 400)), self.assertRaisesRegex(RuntimeError, "Connect again"):
             youtube.access_token()

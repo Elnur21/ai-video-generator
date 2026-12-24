@@ -50,6 +50,7 @@ function showPage() {
   $$("#nav a").forEach(link => link.classList.toggle("on", link.hash === `#${page}`));
   if (page === "library") guard(loadLibrary)();
   if (page === "autopilot") guard(loadAutopilot)();
+  if (page === "management") guard(loadManagement)();
 }
 addEventListener("hashchange", showPage);
 
@@ -76,7 +77,7 @@ function render(overview) {
   state.overview = overview;
   const { services, gpu, llms, models, jobs, autopilot, training_ready: ready } = overview;
   $("#services").replaceChildren(
-    ...[["Ollama", services.ollama], ["ComfyUI", services.comfyui]].map(([name, up]) =>
+    ...[["Ollama", services.ollama], ["ComfyUI", services.comfyui], ["MongoDB", services.mongodb]].map(([name, up]) =>
       el("div", {}, el("span", { className: up ? "dot up" : "dot" }), `${name} ${up ? "online" : "offline"}`)));
 
   const writers = llms.map(name => [name, name]);
@@ -388,8 +389,8 @@ function filmCard(film) {
     $("#post-job").scrollIntoView({ block: "nearest" });
   };
   const sendYouTube = guard(async () => {
-    const { youtube } = await api("/api/autopilot");
-    if (!youtube.connected) throw new Error("Connect YouTube first, on the Autopilot & channels page.");
+    const { switches } = await api("/api/autopilot");
+    if (!switches.youtube) throw new Error("YouTube is switched off. Switch it on on the Management page.");
     const pick = (label, name, options) => el("label", {}, label, el("select", { name, required: true },
       [["", "Choose…"], ...options].map(([value, title]) => el("option", { value }, title))));
     area.replaceChildren(el("form", { onsubmit: guard(async event => {
@@ -400,8 +401,8 @@ function filmCard(film) {
       el("button", { className: "primary" }, "Upload"), " ", el("button", { type: "button", onclick: () => area.replaceChildren() }, "Close")));
   });
   const send = guard(async () => {
-    const { tiktok } = await api("/api/autopilot");
-    if (!tiktok.connected) throw new Error("Connect TikTok first, on the Autopilot & channels page.");
+    const { switches, tiktok } = await api("/api/autopilot");
+    if (!switches.tiktok) throw new Error("TikTok is switched off. Switch it on on the Management page.");
     const open = async mode => {
       const options = mode === "direct" ? directOptions(await api("/api/tiktok/creator")) : el("p", { className: "hint" },
         "The video goes to your TikTok inbox. TikTok does not accept text with drafts, so copy the text above, and switch on “AI-generated content” when you post.");
@@ -439,8 +440,11 @@ function filmCard(film) {
 // ---------------------------------------------------------------- autopilot
 let plan = null;
 function showPlan() {
-  const { settings, next } = plan;
-  $("#autopilot-next").textContent = settings.enabled && next ? `Next film starts ${when(next)}.` : "Switched off.";
+  const { switches, next } = plan;
+  $("#autopilot-next").textContent = switches.autopilot && next ? `Next film starts ${when(next)}.` : "The daily film is switched off. Switch it on on the Management page.";
+  const sends = [switches.tiktok_auto && "TikTok", switches.youtube_auto && "YouTube"].filter(Boolean);
+  $("#autopilot-sends").textContent = sends.length ? `The finished film is sent to ${sends.join(" and ")} as chosen here.`
+    : "Automatic sending is switched off: the film waits in the Library. These choices apply once you switch sending on on the Management page.";
 }
 
 async function showDirect() {
@@ -448,11 +452,14 @@ async function showDirect() {
   box.hidden = $("#autopilot-form").elements.delivery.value !== "direct";
   box.replaceChildren();
   if (box.hidden) return;
-  if (!plan.tiktok.can.direct) throw new Error("Connect TikTok with direct posting first.");
+  if (!plan.tiktok.connected || !plan.tiktok.can.direct) throw new Error("Connect TikTok with direct posting first, on the Management page.");
   box.replaceChildren(directOptions(await api("/api/tiktok/creator"), plan.settings));
 }
 
 async function loadAutopilot() {
+  // Locked until the saved settings are in, or saving early would replace them with the defaults.
+  const fields = $("#autopilot-form fieldset");
+  fields.disabled = true;
   if (!state.overview) await refresh();  // fills the model and voice lists
   plan = await api("/api/autopilot");
   const form = $("#autopilot-form");
@@ -461,18 +468,8 @@ async function loadAutopilot() {
     if (!field || (name === "model" && !value)) continue;
     if (field.type === "checkbox") field.checked = value; else field.value = value;
   }
+  fields.disabled = false;
   showPlan();
-  const { tiktok, youtube } = plan;
-  $("#youtube-form").elements.client_id.value = youtube.client_id;
-  $("#youtube-disconnect").hidden = !youtube.connected;
-  $("#youtube-state").textContent = youtube.connected ? "Connected." : "Not connected.";
-  $("#youtube-state").className = youtube.connected ? "good" : "warn";
-  $("#tiktok-redirect").textContent = tiktok.redirect_uri;
-  $("#tiktok-form").elements.client_key.value = tiktok.client_key;
-  $("#tiktok-form").elements.direct.checked = tiktok.can.direct;
-  $("#tiktok-disconnect").hidden = !tiktok.connected;
-  $("#tiktok-state").textContent = tiktok.connected ? `Connected. Allowed: drafts${tiktok.can.direct ? " and direct posts" : ""}.` : "Not connected.";
-  $("#tiktok-state").className = tiktok.connected ? "good" : "warn";
   await showDirect();
 }
 
@@ -487,35 +484,88 @@ $("#autopilot-form").addEventListener("submit", guard(saveAutopilot));
 $("#autopilot-run").addEventListener("click", guard(async () => {
   if (!$("#autopilot-form").reportValidity()) return;
   await saveAutopilot();
-  const { delivery, youtube } = plan.settings;
-  const sends = [{ draft: "send it to your TikTok inbox", direct: "post it on TikTok" }[delivery], youtube !== "off" && `upload it to YouTube (${youtube})`].filter(Boolean);
+  const { settings: { delivery, youtube }, switches } = plan;
+  const sends = [switches.tiktok_auto && { draft: "send it to your TikTok inbox", direct: "post it on TikTok" }[delivery], switches.youtube_auto && `upload it to YouTube (${youtube})`].filter(Boolean);
   if (sends.length && !confirm(`Make a film now and, when it is ready, ${sends.join(" and ")}?`)) return;
   watch("generate", (await api("/api/autopilot/run", { json: { now: true } })).job_id);
   location.hash = "#generator";
 }));
 
-$("#tiktok-form").addEventListener("submit", guard(async event => {
-  const { client_key, client_secret, direct } = values(event.target);
-  await api("/api/tiktok/app", { json: { client_key, client_secret } });
-  event.target.elements.client_secret.value = "";
-  location.href = (await api("/api/tiktok/connect", { json: { direct } })).url;
-}));
-$("#tiktok-disconnect").addEventListener("click", guard(async () => {
-  if (!confirm("Disconnect TikTok from this studio?")) return;
-  await api("/api/tiktok", { method: "DELETE" });
-  await loadAutopilot();
-}));
+// ---------------------------------------------------------------- management
+const FEATURES = {
+  autopilot: ["Daily film", "Makes one film a day at a random time. The studio must be running."],
+  tiktok: ["TikTok", "Lets you send films from the Library to TikTok."],
+  tiktok_auto: ["Send every daily film to TikTok", "Without asking you. How it is sent is chosen on the Autopilot page."],
+  youtube: ["YouTube", "Lets you upload films from the Library to YouTube."],
+  youtube_auto: ["Upload every daily film to YouTube", "Without asking you. Who can see it is chosen on the Autopilot page."],
+};
 
-$("#youtube-form").addEventListener("submit", guard(async event => {
-  const { client_id, client_secret } = values(event.target);
-  await api("/api/youtube/app", { json: { client_id, client_secret } });
-  event.target.elements.client_secret.value = "";
-  location.href = (await api("/api/youtube/connect", { json: { now: true } })).url;
-}));
-$("#youtube-disconnect").addEventListener("click", guard(async () => {
-  if (!confirm("Disconnect YouTube from this studio?")) return;
-  await api("/api/youtube", { method: "DELETE" });
-  await loadAutopilot();
+function showManagement({ switches, database, tiktok, youtube }) {
+  $("#database-state").textContent = database.online ? `Online: ${database.local ? "on this computer" : database.address}` : database.error;
+  $("#database-state").className = database.online ? "good" : "error";
+  $("#channels").hidden = !switches;
+  if (!switches) { $("#switches").replaceChildren(el("p", { className: "error" }, "The features need the database, see below.")); return; }
+  $("#switches").replaceChildren(...Object.entries(FEATURES).map(([name, [title, about]]) => {
+    const { on, problem } = switches[name];
+    const box = el("input", { type: "checkbox", role: "switch", "aria-label": title, checked: on, onchange: guard(async () => {
+      try { showManagement(await api("/api/management/switch", { json: { name, on: box.checked } })); }
+      catch (error) { box.checked = on; throw error; }
+      refresh();
+    }) });
+    return el("div", { className: `feature${name.endsWith("_auto") ? " sub" : ""}` }, box,
+      el("div", {}, el("b", {}, title), el("div", { className: "hint" }, about)),
+      el("span", { className: on ? (problem ? "error" : "good") : problem ? "warn" : "hint" },
+        on ? (problem ? `On, but not working: ${problem}` : "On and ready") : problem ? `Off. Needs: ${problem}` : "Off, ready to switch on"));
+  }));
+  $("#tiktok-redirect").textContent = tiktok.redirect_uri;
+  if (tiktok.connected) $("#tiktok-form").elements.direct.checked = tiktok.can.direct;
+  for (const [name, status, key] of [["tiktok", tiktok, "client_key"], ["youtube", youtube, "client_id"]]) {
+    const form = $(`#${name}-form`), text = $(`#${name}-state`);
+    if (!form.dataset.edited) {  // keys being typed must survive switching something on
+      form.elements[key].value = status[key];
+      form.elements.client_secret.value = "";
+    }
+    form.elements.client_secret.placeholder = status.configured ? "(saved, leave empty to keep)" : "";
+    $("[data-do=connect]", form).disabled = !status.configured;
+    $("[data-do=connect]", form).textContent = status.connected ? "Connect again" : "Connect";
+    $("[data-do=disconnect]", form).hidden = !status.connected;
+    $("[data-do=forget]", form).hidden = !status.configured;
+    text.textContent = status.connected ? `Connected.${name === "tiktok" ? ` Allowed: drafts${status.can.direct ? " and direct posts" : ""}.` : ""}`
+      : status.configured ? "Keys saved, not connected yet." : "No keys saved.";
+    text.className = status.connected ? "good" : "warn";
+  }
+}
+
+async function loadManagement() { showManagement(await api("/api/management")); }
+
+for (const [name, title] of [["tiktok", "TikTok"], ["youtube", "YouTube"]]) {
+  const form = $(`#${name}-form`);
+  form.addEventListener("input", () => { form.dataset.edited = "1"; });
+  form.addEventListener("submit", guard(async () => {
+    await api(`/api/${name}/app`, { json: values(form) });
+    delete form.dataset.edited;
+    await loadManagement();
+  }));
+  $$("[data-do]", form).forEach(button => button.addEventListener("click", guard(async () => {
+    const action = button.dataset.do;
+    if (action === "connect") {
+      if (form.elements.client_secret.value) throw new Error("Save the keys first.");
+      location.href = (await api(`/api/${name}/connect`, { json: { direct: Boolean(form.elements.direct?.checked) } })).url;
+      return;
+    }
+    if (!confirm(action === "forget" ? `Remove the ${title} keys and the connection?` : `Disconnect ${title} from this studio?`)) return;
+    await api(`/api/${name}${action === "forget" ? "/app" : ""}`, { method: "DELETE" });
+    delete form.dataset.edited;
+    await loadManagement();
+  })));
+}
+
+$("#database-form").addEventListener("submit", guard(async event => {
+  const { url } = values(event.target);
+  if (!confirm(url ? "Store settings and credentials in this database from now on?" : "Use the database on this computer?")) return;
+  showManagement(await api("/api/management/database", { json: { url } }));
+  event.target.reset();
+  refresh();
 }));
 
 $("#suggest").addEventListener("click", guard(async event => {

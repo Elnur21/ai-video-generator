@@ -15,7 +15,7 @@ nav a.on { color: #fff; background: var(--accent); }
 .dot.up { background: var(--good); }
 main { padding: 28px 34px 80px; max-width: 1150px; width: 100%; }
 h1 { margin: 0 0 20px; font-size: 1.55rem; }
-h2 { margin: 0 0 12px; font-size: 1.05rem; }
+h2 { margin: 0 0 12px; font-size: 1.05rem; overflow-wrap: anywhere; }
 .panel { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 20px; margin-bottom: 18px; }
 .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(190px, 1fr)); gap: 14px; margin-bottom: 18px; }
 .card { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px; }
@@ -30,6 +30,7 @@ form.row { flex: 2 1 260px; flex-wrap: nowrap; }
 label { display: block; font-size: .85rem; color: var(--dim); margin-bottom: 12px; }
 input, select, textarea { display: block; width: 100%; margin-top: 6px; padding: 9px 11px; border-radius: 8px; border: 1px solid var(--line); background: #0f121c; color: var(--text); font: inherit; font-size: .95rem; }
 textarea { resize: vertical; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
 input:focus, select:focus, textarea:focus, button:focus-visible, a:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 label.check { display: flex; gap: 8px; align-items: center; }
 label.check input, .item input[type=checkbox] { width: auto; margin: 0; }
@@ -67,11 +68,15 @@ video { width: 100%; border-radius: 8px; background: #000; }
 audio { width: 100%; }
 .film { display: grid; grid-template-columns: 260px 1fr; gap: 18px; align-items: start; }
 .film video { max-height: 460px; }
+.feature { display: grid; grid-template-columns: 24px 1fr minmax(0, 1fr); gap: 12px; align-items: start; padding: 12px 0; border-top: 1px solid var(--line); }
+.feature.sub { padding-left: 34px; }
+.feature input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
+.feature .hint { margin: 2px 0 0; }
 a { color: #a99ff8; }
 @media (max-width: 900px) {
   body { grid-template-columns: 1fr; }
   aside { position: static; height: auto; }
   nav { flex-direction: row; flex-wrap: wrap; }
   main { padding: 18px; }
-  .grid.two, .item, .film { grid-template-columns: 1fr; }
+  .grid.two, .item, .film, .feature { grid-template-columns: minmax(0, 1fr); }
 }

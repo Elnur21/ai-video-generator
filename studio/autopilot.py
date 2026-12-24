@@ -5,24 +5,24 @@ import json
 import random
 import re
 import threading
-import traceback
 from datetime import datetime, timedelta
 from typing import Any, Callable
 
 import app as studio_video
 
-from . import library, tasks, tiktok, youtube
-from .common import DATA, read_json, write_json
+from . import db, library, logs, switches, tasks, tiktok, youtube
+from .common import read_json
 from .gpu import gpu_turn
+from .logs import log
 
-FILE = DATA / "autopilot.json"
-DELIVERY = ("hold", "draft", "direct")
+DELIVERY = ("draft", "direct")
 DEFAULTS: dict[str, Any] = {
-    "enabled": False, "from_hour": 10, "to_hour": 20, "theme": "", "language": "az", "shots": 6, "model": "",
+    "from_hour": 10, "to_hour": 20, "theme": "", "language": "az", "shots": 6, "model": "",
     "quality": "fast", "voice": "", "video_model": "", "strength": 0.8, "vertical": True, "captions": True,
-    "delivery": "hold", "privacy": "", "comments": False, "duet": False, "stitch": False,
-    "youtube": "off", "kids": "",
+    "delivery": "draft", "privacy": "", "comments": False, "duet": False, "stitch": False,
+    "youtube": "private", "kids": "",
 }
+CHANNELS = {"TikTok": tiktok, "YouTube": youtube}
 _lock = threading.RLock()
 
 
@@ -71,30 +71,35 @@ def next_time(settings: dict[str, Any], last_run: str | None, now: datetime) -> 
 
 
 def load() -> dict[str, Any]:
-    data = read_json(FILE, {}) or {}
+    data = db.load("autopilot")
     return {"settings": {**DEFAULTS, **data.get("settings", {})}, "next": data.get("next"), "last_run": data.get("last_run")}
 
 
 def save(settings: dict[str, Any]) -> dict[str, Any]:
     with _lock:
         state = load()
-        window = ("enabled", "from_hour", "to_hour")
-        if not settings["enabled"]:
-            state["next"] = None
-        elif not state["next"] or any(settings[key] != state["settings"][key] for key in window):
-            state["next"] = next_time(settings, state["last_run"], datetime.now()).isoformat()
+        moved = any(settings[key] != state["settings"][key] for key in ("from_hour", "to_hour"))
         state["settings"] = settings
-        write_json(FILE, state)
+        db.save("autopilot", state)
+        return replan() if moved else state
+
+
+def replan() -> dict[str, Any]:
+    """Draw a new random time, or none while the daily film is switched off."""
+    with _lock:
+        state = load()
+        state["next"] = next_time(state["settings"], state["last_run"], datetime.now()).isoformat() if switches.on("autopilot") else None
+        db.save("autopilot", state)
         return state
 
 
 def take_due(now: datetime) -> dict[str, Any] | None:
     """The settings if today's film should start now. The day is marked first, so a crash cannot make two."""
     with _lock:
+        if not switches.on("autopilot"):
+            return None
         state = load()
         settings, today = state["settings"], now.date().isoformat()
-        if not settings["enabled"]:
-            return None
         planned = datetime.fromisoformat(state["next"]) if state["next"] else None
         due = bool(planned) and planned.date() == now.date() and now >= planned and state["last_run"] != today
         if due:
@@ -103,7 +108,7 @@ def take_due(now: datetime) -> dict[str, Any] | None:
             return None
         # Also reached when the computer was off on the planned day: that film is skipped, not made twice.
         state["next"] = next_time(settings, state["last_run"], now).isoformat()
-        write_json(FILE, state)
+        db.save("autopilot", state)
         return settings if due else None
 
 
@@ -121,15 +126,20 @@ def make_film(job: Any, settings: dict[str, Any], submit: Callable[..., Any]) ->
     text = library.caption(read_json(library.project_dir(project) / "story.json", {}), topic["hashtags"])
     library.save_caption(project, text)
     library.remove_frames(project)
-    if settings["delivery"] != "hold":
-        send(submit, "TikTok", project, {**settings, "mode": settings["delivery"], "caption": text})
-    if settings["youtube"] != "off":
-        send(submit, "YouTube", project, {**settings, "privacy": settings["youtube"], "caption": text})
+    on = switches.states()  # read now: a switch turned off while filming still counts
+    for platform, channel in CHANNELS.items():
+        if on[f"{platform.lower()}_auto"]:
+            send(submit, platform, project, {**channel_settings(channel, settings), "caption": text})
     return result
 
 
+def channel_settings(channel: Any, settings: dict[str, Any]) -> dict[str, Any]:
+    """The saved autopilot choices in the form a channel expects."""
+    return {**settings, "mode": settings["delivery"]} if channel is tiktok else {**settings, "privacy": settings["youtube"]}
+
+
 def send(submit: Callable[..., Any], platform: str, project: str, settings: dict[str, Any]) -> Any:
-    channel = {"TikTok": tiktok, "YouTube": youtube}[platform]
+    channel = CHANNELS[platform]
     return submit("publish", f"Send to {platform} [{project}]", lambda job: channel.publish(job, project, settings))
 
 
@@ -140,8 +150,12 @@ def start(submit: Callable[..., Any], settings: dict[str, Any]) -> Any:
 def run_forever(submit: Callable[..., Any], stop: threading.Event) -> None:
     while not stop.wait(20):
         try:
+            logs.refresh()  # also catches up after the database was away
             settings = take_due(datetime.now())
             if settings:
+                log.info("Time for the film of the day")
                 start(submit, settings)
+        except db.Unavailable:
+            pass  # the panel shows it; try again in a moment
         except Exception:  # keep the schedule alive
-            traceback.print_exc()
+            log.exception("The daily schedule failed")

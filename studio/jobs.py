@@ -7,13 +7,13 @@ import os
 import subprocess
 import threading
 import time
-import traceback
 import urllib.request
 import uuid
 from typing import Any, Callable
 
 from . import gpu
 from .common import COMFY_URL, JOBS_DIR, ROOT, WORKER_PYTHON, now, read_json, write_json
+from .logs import log
 
 MAX_PARALLEL = 5
 MIN_FREE_RAM_GB = 8.0  # needed to start another job while one is already running
@@ -130,6 +130,7 @@ class JobQueue:
             data = read_json(path)
             if data and data["state"] in ("queued", "running"):
                 data.update(state="error", error="The studio was restarted while this job was waiting or running.")
+                log.warning("Job lost in a restart: %s '%s' [%s]", data["kind"], data["title"], data["id"])
                 write_json(path, data)
         threading.Thread(target=self._dispatch, daemon=True).start()
 
@@ -156,7 +157,7 @@ class JobQueue:
                 try:
                     self._start_next()
                 except Exception:  # this thread must survive, or no job would ever start again
-                    traceback.print_exc()
+                    log.exception("The next job could not be started")
                 self.changed.wait(timeout=3)  # one start per tick, so RAM use shows before the next
 
     def _start_next(self) -> None:
@@ -176,6 +177,7 @@ class JobQueue:
 
     def _run(self, job: Job) -> None:
         gpu.current.job_id, gpu.current.on_wait, gpu.current.on_ready = job.id, job.wait_for_gpu, job.got_gpu
+        log.info("Job started: %s '%s' [%s]", job.data["kind"], job.data["title"], job.id)
         started = time.perf_counter()
         job._clock = started
         try:
@@ -189,8 +191,10 @@ class JobQueue:
                 job.data.update(state="cancelled", message="Cancelled.")
             else:
                 job.data.update(state="error", error=str(exc))
-                traceback.print_exc()
+                log.exception("Job failed: %s '%s' [%s]", job.data["kind"], job.data["title"], job.id)
         job.data["seconds"] = round(time.perf_counter() - started, 1)
+        if job.data["state"] != "error":
+            log.info("Job %s: %s '%s' [%s] after %s s", job.data["state"], job.data["kind"], job.data["title"], job.id, job.data["seconds"])
         try:
             job.save()
         finally:  # a full disk or locked file must not occupy a slot forever
@@ -208,6 +212,7 @@ class JobQueue:
                 self.waiting.remove(job)
                 job.data.update(state="cancelled", message="Cancelled.")
                 job.save()
+                log.info("Job cancelled in the queue: %s '%s' [%s]", job.data["kind"], job.data["title"], job.id)
                 return
         if job.process:
             job.process.kill()
