@@ -10,7 +10,9 @@ A local-only Windows admin panel for making videos and for fine-tuning voice and
 .\start.ps1
 ```
 
-Open <http://127.0.0.1:8765>.
+Open <http://127.0.0.1:8765>. The first visit asks you to create the admin password; every later visit needs it.
+
+After an update of the studio, run `.\.venv\Scripts\python.exe -m pip install -r requirements.txt` once.
 
 ## The panel
 
@@ -20,7 +22,7 @@ Open <http://127.0.0.1:8765>.
 | Video generator | Story film, single clip, or a new Azerbaijani voice line, using any trained version |
 | Library | Every finished film: watch, edit the post text, send to TikTok or YouTube, delete |
 | Autopilot | When and how the daily film is made, and how it is sent |
-| Management | On/off switches (all off by default), TikTok and YouTube credentials, database |
+| Management | On/off switches (all off by default), TikTok and YouTube credentials, log files, admin password, database |
 | AI model training | **Video training** and **Audio training** tabs: upload, cut and transcribe, review, train |
 | Models | Every saved version with its scores and a sample |
 | Jobs | Queue, progress, logs, cancel |
@@ -39,6 +41,18 @@ Setup steps are on the Management page. YouTube uploads and direct TikTok posts 
 Switches, autopilot settings and credentials are in MongoDB (database `local_ai_studio`, collection `settings`). `setup_database.ps1` puts a private copy in `mongodb/`; `start.ps1` starts it on 127.0.0.1:27017 and stops it again. Its data is in `data/mongodb/`. If a MongoDB already runs on that port, it is used instead. Another server, such as Atlas, can be entered on the Management page.
 
 Client secrets and sign-ins are encrypted with your Windows account before they are stored. After moving to another computer or Windows account, enter them again. Films, post texts, datasets and job logs stay as files.
+
+## Sign-in
+
+Every page, file and API address needs the admin password, except the sign-in page itself. A sign-in lasts 7 days. Signing out or changing the password ends it in every browser. After 5 wrong passwords in a row the studio waits 30 seconds.
+
+Only a hash of the password is stored, in `data/admin.json`. It is not in MongoDB, because the page that repairs a lost database needs the sign-in too. **Forgotten password:** stop the studio, delete `data/admin.json`, start it and choose a new one. The autopilot works without anyone signed in.
+
+## Log files
+
+The studio writes `logs/info.log` (sign-ins, changes, jobs), `logs/warning.log` (refused requests, wrong passwords, database away) and `logs/error.log` (failed jobs and faults with technical details). Each has an on/off switch on the Management page, on by default and stored in MongoDB (document `logging`: `info`, `warning`, `error`, each true or false). A file is rotated at 5 MB and three old ones are kept. Passwords, keys and sign-in codes are not written.
+
+These switches do not affect the separate logs of ComfyUI and MongoDB in the same folder, or the log of each job in `data/jobs/`.
 
 ## Audio training (Azerbaijani)
 
@@ -68,10 +82,11 @@ Put the trigger word in a prompt, or just pick the style in the generator.
 
 ```
 app.py          video generation pipeline
-studio/         web server, job queue, model registry
+studio/         web server (Flask, run by Waitress), sign-in, logs, job queue, model registry
 workers/        transcription and training (run with ComfyUI's Python)
 web/            admin panel
-data/           your datasets and job logs
+data/           your datasets, job logs, database and admin password
+logs/           log files
 mongodb/        the local database server
 models/         audios/ and videos/ versions, _base/ helper models
 output/         generated films and speech
@@ -82,7 +97,7 @@ Everything listens on 127.0.0.1 only and works offline after setup, except TikTo
 ## Tests
 
 ```powershell
-$env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m unittest tests/test_app.py tests/test_autopilot.py tests/test_jobs.py tests/test_management.py tests/test_robustness.py tests/test_studio.py
+$env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m unittest tests/test_app.py tests/test_autopilot.py tests/test_jobs.py tests/test_management.py tests/test_robustness.py tests/test_server.py tests/test_studio.py
 ```
 
 Browser tests of every page (Playwright with Microsoft Edge). They run on a temporary copy with its own database; AI models, TikTok and YouTube are simulated:

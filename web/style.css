@@ -73,6 +73,8 @@ audio { width: 100%; }
 .feature input { width: 18px; height: 18px; margin: 2px 0 0; accent-color: var(--accent); }
 .feature .hint { margin: 2px 0 0; }
 a { color: #a99ff8; }
+body.login { display: grid; grid-template-columns: minmax(0, 380px); place-content: center; padding: 18px; }
+.login .brand { padding: 0; margin-bottom: 18px; }
 @media (max-width: 900px) {
   body { grid-template-columns: 1fr; }
   aside { position: static; height: auto; }

@@ -15,6 +15,11 @@ if (-not (Test-Path $ComfyPython)) {
     throw "The ComfyUI environment is missing. Run .\setup.ps1 first."
 }
 
+& $StudioPython -c "import flask, waitress, pymongo"
+if ($LASTEXITCODE -ne 0) {
+    throw "The studio needs newer packages. Run: .\.venv\Scripts\python.exe -m pip install -r requirements.txt"
+}
+
 Set-Location $ProjectRoot
 Copy-Item (Join-Path $ProjectRoot "comfy_nodes\studio_fast.py") (Join-Path $ComfyRoot "custom_nodes") -Force
 try {

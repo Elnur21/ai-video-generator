@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in · Local AI Studio</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body class="login">
+  <form class="panel" id="login" hidden>
+    <div class="brand"><span class="logo">◆</span> Local AI Studio</div>
+    <h1>Sign in</h1>
+    <p class="hint" id="about" hidden>Choose the admin password for this studio. You will need it every time you sign in.</p>
+    <label>Password<input name="password" type="password" maxlength="200" required autofocus autocomplete="current-password"></label>
+    <label id="repeat" hidden>Repeat the password<input name="repeat" type="password" maxlength="200" autocomplete="new-password"></label>
+    <button class="primary">Sign in</button>
+    <p class="error" id="problem" role="alert"></p>
+  </form>
+  <script src="/login.js"></script>
+</body>
+</html>

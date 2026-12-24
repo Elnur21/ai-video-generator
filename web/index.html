@@ -20,6 +20,7 @@
       <a href="#jobs">Jobs</a>
     </nav>
     <div id="services" class="services"></div>
+    <button type="button" id="sign-out">Sign out</button>
   </aside>
 
   <main>
@@ -202,6 +203,26 @@
         </form>
         <p class="hint">The studio may only upload; it cannot read or delete anything on your channel. Uploads are marked as altered or synthetic (AI) content. Vertical films up to 3 minutes appear as Shorts.</p>
       </div>
+      </div>
+
+      <div class="panel" id="logging" hidden>
+        <h2>Log files</h2>
+        <p class="hint">Written to the <code>logs</code> folder of the studio. A full file (5 MB) is kept as .1, .2 and .3, then dropped. A switch takes effect at once.</p>
+        <div id="log-switches"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Admin password</h2>
+        <form id="password-form">
+          <div class="row">
+            <label>Current password<input name="current" type="password" maxlength="200" required autocomplete="current-password"></label>
+            <label>New password<input name="password" type="password" minlength="8" maxlength="200" required autocomplete="new-password"></label>
+            <label>Repeat the new password<input name="repeat" type="password" maxlength="200" required autocomplete="new-password"></label>
+          </div>
+          <button>Change password</button>
+          <span id="password-state" class="good" role="status"></span>
+        </form>
+        <p class="hint">Changing the password, or signing out, ends the sign-in in every browser.</p>
       </div>
 
       <div class="panel">

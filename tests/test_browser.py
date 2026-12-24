@@ -17,6 +17,7 @@ from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 import pymongo
+import requests
 
 from studio.common import ROOT
 
@@ -26,6 +27,7 @@ except ImportError:
     sync_playwright = None
 
 MONGOD = ROOT / "mongodb" / "mongod.exe"
+PASSWORD = "browser test password"
 PAGES = {"dashboard": "Dashboard", "generator": "Video generator", "library": "Library", "autopilot": "Autopilot",
          "management": "Management", "training": "AI model training", "models": "Model versions", "jobs": "Jobs"}
 
@@ -50,6 +52,8 @@ def wait_for(port, process):
 
 @unittest.skipUnless(sync_playwright and MONGOD.is_file() and shutil.which("ffmpeg"), "needs Playwright, setup_database.ps1 and FFmpeg")
 class Browser(unittest.TestCase):
+    signed_in = True
+
     @classmethod
     def setUpClass(cls):
         folder = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
@@ -66,6 +70,8 @@ class Browser(unittest.TestCase):
         cls.log = (cls.root / "server.log").open("w", encoding="utf-8")
         cls.addClassCleanup(cls.log.close)
         cls.run_process([sys.executable, str(ROOT / "tests" / "browser_server.py"), str(cls.root), str(port), cls.mongo_url], port, cls.log)
+        if cls.signed_in:
+            requests.post(f"{cls.url}/api/session/create", json={"password": PASSWORD}, headers={"X-Studio": "1"}, timeout=20).raise_for_status()
         playwright = sync_playwright().start()
         cls.addClassCleanup(playwright.stop)
         cls.browser = playwright.chromium.launch(channel=os.environ.get("BROWSER_CHANNEL", "msedge"))
@@ -95,6 +101,9 @@ class Browser(unittest.TestCase):
         self.addCleanup(context.close)
         context.set_default_timeout(15000)
         expect.set_options(timeout=15000)
+        if self.signed_in:
+            answer = context.request.post(f"{self.url}/api/session", data={"password": PASSWORD}, headers={"X-Studio": "1"})
+            self.assertTrue(answer.ok)
         self.page = context.new_page()
         self.errors = []
         self.page.on("pageerror", lambda error: self.errors.append(str(error)))
@@ -272,8 +281,8 @@ class ManagementTests(Browser):
     def test_everything_is_off_and_says_what_it_needs(self):
         self.open("management")
         switches = self.page.get_by_role("switch")
-        expect(switches).to_have_count(5)
-        for box in switches.all():
+        expect(switches).to_have_count(8)
+        for box in self.page.locator("#switches").get_by_role("switch").all():
             expect(box).not_to_be_checked()
         self.switch("TikTok").click()
         self.banner("Enter your TikTok app keys")
@@ -341,10 +350,30 @@ class ManagementTests(Browser):
         self.connect("youtube")
         expect(self.page.locator("#tiktok-form").get_by_label("Client secret")).to_have_value("")
         seen = str(list(self.settings.find())) + (self.root / "server.log").read_text(encoding="utf-8")
+        seen += "".join(file.read_text(encoding="utf-8") for file in (self.root / "logs").glob("*.log"))
         for path in ("management", "autopilot", "overview"):
             seen += self.page.request.get(f"{self.url}/api/{path}").text()
         for secret in ("MYSECRET", "TOKENVALUE", "REFRESHVALUE"):
             self.assertNotIn(secret, seen)
+
+    def test_log_switches_decide_what_is_written(self):
+        self.open("management")
+        text = lambda name: (self.root / "logs" / f"{name}.log").read_text(encoding="utf-8")
+        for title in ("Info", "Warnings", "Errors"):
+            expect(self.switch(title)).to_be_checked()
+        self.switch("Warnings").click()
+        expect(self.feature("Warnings")).to_contain_text("Off")
+        before = text("warning")
+        self.page.request.get(f"{self.url}/files/missing-1")
+        self.assertEqual(text("warning"), before)
+        self.page.reload()
+        expect(self.switch("Warnings")).not_to_be_checked()
+        self.switch("Warnings").click()
+        expect(self.feature("Warnings")).to_contain_text("On")
+        self.page.request.get(f"{self.url}/files/missing-2")
+        self.assertIn("GET /files/missing-2 404", text("warning"))
+        self.assertNotIn("missing-1", text("warning"))
+        self.assertIn("The admin signed in", text("info"))
 
     def test_another_database_and_a_lost_one(self):
         self.open("management")
@@ -469,6 +498,54 @@ class TrainingTests(Browser):
         page.get_by_label("Style name").fill("look")
         page.get_by_role("button", name="Start video training").click()
         self.banner("Create a dataset")
+
+
+class SignInTests(Browser):
+    signed_in = False
+
+    def sign_in(self, password):
+        self.page.get_by_label("Password", exact=True).fill(password)
+        self.page.get_by_role("button", name="Sign in").click()
+
+    def test_create_the_password_sign_out_and_change_it(self):
+        page = self.page
+        page.set_viewport_size({"width": 390, "height": 800})
+        page.goto(f"{self.url}/#management")
+        expect(page.get_by_role("heading", name="Create the admin password")).to_be_visible()
+        self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+        page.get_by_label("Password", exact=True).fill(PASSWORD)
+        page.get_by_label("Repeat the password").fill("something else")
+        page.get_by_role("button").click()
+        expect(page.locator("#problem")).to_have_text("The two passwords are different.")
+        page.get_by_label("Repeat the password").fill(PASSWORD)
+        page.get_by_role("button").click()
+        expect(page.locator("h1:visible")).to_have_text("Management")  # the page that was asked for
+
+        form = page.locator("#password-form")
+        form.get_by_label("Current password").fill("wrong password")
+        form.get_by_label("New password", exact=True).fill("a newer password")
+        form.get_by_label("Repeat the new password").fill("a newer password")
+        form.get_by_role("button").click()
+        self.banner("Wrong password.")
+        form.get_by_label("Current password").fill(PASSWORD)
+        form.get_by_role("button").click()
+        expect(page.locator("#password-state")).to_have_text("Password changed.")
+
+        page.get_by_role("button", name="Sign out").click()
+        expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
+        self.assertEqual(page.request.get(f"{self.url}/api/management").status, 401)
+        self.sign_in(PASSWORD)
+        expect(page.locator("#problem")).to_have_text("Wrong password.")
+        self.sign_in("a newer password")
+        expect(page.locator("h1:visible")).to_have_text("Management")
+        # A sign-in that ends elsewhere brings an open page back to the sign-in form.
+        page.request.delete(f"{self.url}/api/session", headers={"X-Studio": "1"})
+        expect(page.get_by_role("heading", name="Sign in")).to_be_visible()
+
+    def test_signing_in_at_localhost_moves_to_the_address_the_channels_use(self):
+        self.page.goto(f"{self.url.replace('127.0.0.1', 'localhost')}/#library")
+        expect(self.page.locator("#login")).to_be_visible()
+        self.assertEqual(self.page.url, f"{self.url}/#library")
 
 
 del Browser  # only its subclasses hold tests

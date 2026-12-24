@@ -23,6 +23,7 @@ async function api(path, options = {}) {
   }
   const response = await fetch(path, { method: options.method || (body ? "POST" : "GET"), headers, body });
   const data = await response.json().catch(() => ({}));
+  if (response.status === 401) location.reload();  // the sign-in has ended: the same address shows the sign-in page
   if (!response.ok) throw new Error(data.error || `Request failed (${response.status})`);
   return data;
 }
@@ -500,23 +501,37 @@ const FEATURES = {
   youtube_auto: ["Upload every daily film to YouTube", "Without asking you. Who can see it is chosen on the Autopilot page."],
 };
 
-function showManagement({ switches, database, tiktok, youtube }) {
+const LOGS = {
+  info: ["Info", "info.log: what happened, such as sign-ins, changes, and jobs that started or finished."],
+  warning: ["Warnings", "warning.log: refused requests, wrong passwords, a database that is away."],
+  error: ["Errors", "error.log: failed jobs and unexpected faults, with technical details."],
+};
+
+function toggle(name, title, on, path) {
+  const box = el("input", { type: "checkbox", role: "switch", "aria-label": title, checked: on, onchange: guard(async () => {
+    try { showManagement(await api(path, { json: { name, on: box.checked } })); }
+    catch (error) { box.checked = on; throw error; }
+    refresh();
+  }) });
+  return box;
+}
+
+function showManagement({ switches, database, tiktok, youtube, logging }) {
   $("#database-state").textContent = database.online ? `Online: ${database.local ? "on this computer" : database.address}` : database.error;
   $("#database-state").className = database.online ? "good" : "error";
-  $("#channels").hidden = !switches;
+  $("#channels").hidden = $("#logging").hidden = !switches;
   if (!switches) { $("#switches").replaceChildren(el("p", { className: "error" }, "The features need the database, see below.")); return; }
   $("#switches").replaceChildren(...Object.entries(FEATURES).map(([name, [title, about]]) => {
     const { on, problem } = switches[name];
-    const box = el("input", { type: "checkbox", role: "switch", "aria-label": title, checked: on, onchange: guard(async () => {
-      try { showManagement(await api("/api/management/switch", { json: { name, on: box.checked } })); }
-      catch (error) { box.checked = on; throw error; }
-      refresh();
-    }) });
-    return el("div", { className: `feature${name.endsWith("_auto") ? " sub" : ""}` }, box,
+    return el("div", { className: `feature${name.endsWith("_auto") ? " sub" : ""}` }, toggle(name, title, on, "/api/management/switch"),
       el("div", {}, el("b", {}, title), el("div", { className: "hint" }, about)),
       el("span", { className: on ? (problem ? "error" : "good") : problem ? "warn" : "hint" },
         on ? (problem ? `On, but not working: ${problem}` : "On and ready") : problem ? `Off. Needs: ${problem}` : "Off, ready to switch on"));
   }));
+  $("#log-switches").replaceChildren(...Object.entries(LOGS).map(([name, [title, about]]) =>
+    el("div", { className: "feature" }, toggle(name, title, logging[name], "/api/management/logging"),
+      el("div", {}, el("b", {}, title), el("div", { className: "hint" }, about)),
+      el("span", { className: logging[name] ? "good" : "hint" }, logging[name] ? "On" : "Off"))));
   $("#tiktok-redirect").textContent = tiktok.redirect_uri;
   if (tiktok.connected) $("#tiktok-form").elements.direct.checked = tiktok.can.direct;
   for (const [name, status, key] of [["tiktok", tiktok, "client_key"], ["youtube", youtube, "client_id"]]) {
@@ -566,6 +581,20 @@ $("#database-form").addEventListener("submit", guard(async event => {
   showManagement(await api("/api/management/database", { json: { url } }));
   event.target.reset();
   refresh();
+}));
+
+$("#password-form").addEventListener("submit", guard(async event => {
+  const form = event.target, { current, password, repeat } = Object.fromEntries(new FormData(form));
+  $("#password-state").textContent = "";
+  if (password !== repeat) throw new Error("The two new passwords are different.");
+  await api("/api/session/password", { json: { current, password } });
+  form.reset();
+  $("#password-state").textContent = "Password changed.";
+}));
+
+$("#sign-out").addEventListener("click", guard(async () => {
+  await api("/api/session", { method: "DELETE" });
+  location.reload();
 }));
 
 $("#suggest").addEventListener("click", guard(async event => {

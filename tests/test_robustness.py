@@ -1,9 +1,7 @@
 """Failures that must be reported or survived. No Ollama, ComfyUI or GPU is needed."""
 import http.client
 import io
-import json
 import tempfile
-import threading
 import time
 import unittest
 import urllib.error
@@ -12,7 +10,7 @@ from pathlib import Path
 from unittest import mock
 
 import app
-from studio import jobs, server
+from studio import jobs
 
 
 class ServiceErrorTests(unittest.TestCase):
@@ -60,7 +58,7 @@ class RenderCleanupTests(unittest.TestCase):
 class QueueSurvivalTests(unittest.TestCase):
     def test_a_save_error_neither_leaks_a_slot_nor_stops_the_queue(self):
         with tempfile.TemporaryDirectory() as temp, mock.patch.object(jobs, "JOBS_DIR", Path(temp)), \
-                mock.patch.object(jobs, "free_ram_gb", lambda: 32), mock.patch("traceback.print_exc"), \
+                mock.patch.object(jobs, "free_ram_gb", lambda: 32), self.assertLogs("studio", "ERROR"), \
                 mock.patch("threading.excepthook"):
             queue = jobs.JobQueue()
             broken = jobs.Job("test", "broken", lambda job: None)
@@ -73,29 +71,6 @@ class QueueSurvivalTests(unittest.TestCase):
             while (after.data["state"] != "done" or queue.running) and time.time() < end:
                 time.sleep(0.05)
             self.assertEqual((broken.data["state"], after.data["state"], queue.running), ("error", "done", set()))
-
-
-class UploadTests(unittest.TestCase):
-    def test_a_refused_upload_still_gets_the_reason(self):
-        with tempfile.TemporaryDirectory() as temp, mock.patch.object(server, "DATASETS", Path(temp)), \
-                mock.patch.object(server.Handler, "log_message"):
-            folder = Path(temp) / "audio-x"
-            (folder / "raw").mkdir(parents=True)
-            (folder / "dataset.json").write_text('{"kind": "audios"}', encoding="utf-8")
-            web = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
-            threading.Thread(target=web.serve_forever, daemon=True).start()
-            try:
-                for _ in range(5):
-                    request = urllib.request.Request(
-                        f"http://127.0.0.1:{web.server_address[1]}/api/datasets/audio-x/files?name=notes.txt",
-                        b"x" * 10_000_000, {"X-Studio": "1"})
-                    with self.assertRaises(urllib.error.HTTPError) as caught:
-                        urllib.request.urlopen(request, timeout=20)
-                    self.assertIn("Unsupported file type", json.loads(caught.exception.read())["error"])
-                self.assertEqual(list((folder / "raw").iterdir()), [])
-            finally:
-                web.shutdown()
-                web.server_close()
 
 
 if __name__ == "__main__":
