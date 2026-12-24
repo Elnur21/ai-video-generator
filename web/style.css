@@ -65,10 +65,13 @@ progress { width: 100%; accent-color: var(--accent); }
 pre { white-space: pre-wrap; font-size: .8rem; color: var(--dim); max-height: 220px; overflow: auto; }
 video { width: 100%; border-radius: 8px; background: #000; }
 audio { width: 100%; }
+.film { display: grid; grid-template-columns: 260px 1fr; gap: 18px; align-items: start; }
+.film video { max-height: 460px; }
+a { color: #a99ff8; }
 @media (max-width: 900px) {
   body { grid-template-columns: 1fr; }
   aside { position: static; height: auto; }
   nav { flex-direction: row; flex-wrap: wrap; }
   main { padding: 18px; }
-  .grid.two, .item { grid-template-columns: 1fr; }
+  .grid.two, .item, .film { grid-template-columns: 1fr; }
 }

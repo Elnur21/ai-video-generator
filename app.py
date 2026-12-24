@@ -215,12 +215,15 @@ def build_video_workflow(
     reference: str | None = None,
     quality: str = "standard",
     lora: tuple[str, float] | None = None,
+    vertical: bool = False,
 ) -> dict[str, Any]:
     """Wan 2.1 VACE graph. Without a scene it renders one character portrait used as identity reference."""
     hero = story["characters"][0]["appearance"]
     style = "Photorealistic live-action movie, real human actor, 35mm film, natural skin texture, cinematic lighting. "
     size = QUALITY[quality]
     width, height, length = size["width"], size["height"], size["frames"]
+    if vertical:
+        width, height = height, width
     if scene is None:
         prompt = f"{style}{hero}. Full body, facing the camera, standing, plain white studio background."
         length = 1
@@ -428,21 +431,47 @@ def _concat_quote(path: Path) -> str:
     return str(path.resolve()).replace("\\", "/").replace("'", "'\\''")
 
 
-def encode_shot(frames: Path, voice: Path, clip: Path) -> None:
+def draw_caption(text: str, target: Path, width: int, height: int) -> None:
+    """A transparent picture with the narration, placed above the area that TikTok covers with its own text."""
+    from PIL import Image, ImageDraw, ImageFont
+
+    image = Image.new("RGBA", (width, height))
+    draw = ImageDraw.Draw(image)
+    size = min(width, height) // 15
+    try:
+        font = ImageFont.truetype("segoeuib.ttf", size)
+    except OSError:
+        font = ImageFont.load_default(size)
+    lines = [""]
+    for word in text.split():
+        longer = f"{lines[-1]} {word}".strip()
+        if lines[-1] and draw.textlength(longer, font=font) > width * 0.8:
+            lines.append(word)
+        else:
+            lines[-1] = longer
+    draw.multiline_text((width // 2, int(height * (0.7 if height > width else 0.92))), "\n".join(lines), font=font, anchor="md",
+                        align="center", fill="white", stroke_width=max(size // 12, 2), stroke_fill="black")
+    image.save(target)
+
+
+def encode_shot(frames: Path, voice: Path, clip: Path, vertical: bool = False, caption: Path | None = None) -> None:
     """Turn generated frames into a smooth 720p clip whose narration starts and ends with it."""
+    width, height = (HEIGHT, WIDTH) if vertical else (WIDTH, HEIGHT)
     motion = len(list(frames.glob("*.png"))) / CLIP_FPS
     # If narration is longer than the footage, stretch the footage instead of freezing it.
     duration = max(motion, _wav_duration(voice) + 0.4)
     video_filter = (
-        f"setpts={duration / motion:.4f}*PTS,"
+        f"[0:v]setpts={duration / motion:.4f}*PTS,"
         f"minterpolate=fps={FPS}:mi_mode=mci:mc_mode=aobmc:me_mode=bidir:vsbmc=1,"
-        f"scale={WIDTH}:{HEIGHT}:force_original_aspect_ratio=increase:flags=lanczos,"
-        f"crop={WIDTH}:{HEIGHT},unsharp=5:5:0.6,format=yuv420p"
+        f"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos,"
+        f"crop={width}:{height},unsharp=5:5:0.6"
+        + ("[film];[film][2:v]overlay=0:0,format=yuv420p[out]" if caption else ",format=yuv420p[out]")
     )
     _run_ffmpeg(
         [
             "-framerate", str(CLIP_FPS), "-i", str(frames / "%04d.png"), "-i", str(voice),
-            "-vf", video_filter, "-af", "aresample=48000,apad", "-t", f"{duration:.3f}",
+            *(["-i", str(caption)] if caption else []),
+            "-filter_complex", video_filter, "-map", "[out]", "-map", "1:a", "-af", "aresample=48000,apad", "-t", f"{duration:.3f}",
             "-c:v", "libx264", "-preset", "medium", "-crf", "18",
             "-c:a", "aac", "-b:a", "192k", "-ac", "2", str(clip),
         ],
@@ -453,7 +482,7 @@ def encode_shot(frames: Path, voice: Path, clip: Path) -> None:
 def render_video(
     story: dict[str, Any], project_dir: Path, language: str = "az", progress: Any = print,
     quality: str = "standard", voice_dir: Path | None = None, lora: tuple[str, float] | None = None,
-    trigger: str = "",
+    trigger: str = "", vertical: bool = False, captions: bool = False,
 ) -> Path:
     total = len(story["scenes"])
     with tempfile.TemporaryDirectory(prefix="story-render-") as temp_name:
@@ -467,16 +496,19 @@ def render_video(
             voices.append(voice)
 
         progress("Creating the main character...")
-        portrait = _generate_frames(build_video_workflow(story, None, -1, quality=quality, lora=lora), "the character", project_dir / "character")[0]
+        portrait = _generate_frames(build_video_workflow(story, None, -1, quality=quality, lora=lora, vertical=vertical), "the character", project_dir / "character")[0]
         reference = _upload_reference(portrait, f"{project_dir.name}.png")
 
         clips = []
         for index, scene in enumerate(story["scenes"]):
             progress(f"Filming shot {index + 1}/{total} (several minutes per shot)...")
             frames = project_dir / f"shot-{index + 1:02d}"
-            _generate_frames(build_video_workflow(story, {**scene, "visual": f"{trigger} {scene['visual']}".strip()}, index, reference, quality, lora), f"shot {index + 1}", frames)
+            _generate_frames(build_video_workflow(story, {**scene, "visual": f"{trigger} {scene['visual']}".strip()}, index, reference, quality, lora, vertical), f"shot {index + 1}", frames)
             clip = project_dir / f"shot-{index + 1:02d}.mp4"
-            encode_shot(frames, voices[index], clip)
+            caption = temp / f"caption-{index:02d}.png" if captions else None
+            if caption:
+                draw_caption(scene["voiceover"], caption, *((HEIGHT, WIDTH) if vertical else (WIDTH, HEIGHT)))
+            encode_shot(frames, voices[index], clip, vertical, caption)
             clips.append(clip)
 
         progress("Assembling the film...")
@@ -521,7 +553,14 @@ def create_project(
         raise RuntimeError(f"Model '{model}' is not installed in Ollama.")
     progress("Writing the script with Ollama...")
     with gpu_turn():
-        story = generate_story(title, model, language, shots)
+        for attempt in range(3):  # small models sometimes return an incomplete script
+            try:
+                story = generate_story(title, model, language, shots)
+                break
+            except ValueError:
+                if attempt == 2:
+                    raise
+                progress("The script was incomplete; writing it again...")
     project_id = f"{slugify(title, 'story')}-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
     project_dir = OUTPUT_DIR / project_id
     project_dir.mkdir(parents=True, exist_ok=False)

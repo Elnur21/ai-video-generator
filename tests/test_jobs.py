@@ -32,6 +32,9 @@ class QueueTests(unittest.TestCase):
         patcher.start()
         self.addCleanup(patcher.stop)
         queue = jobs.JobQueue()
+        # Cleanups run last-first: let every job write its final file before the folder goes away.
+        self.addCleanup(wait_until, lambda: not queue.running)
+        self.addCleanup(self.release.set)
         return queue, [queue.submit("test", f"job {n}", run) for n in range(count)]
 
     def test_at_most_five_run_together(self):

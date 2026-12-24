@@ -6,6 +6,7 @@ import mimetypes
 import re
 import shutil
 import subprocess
+import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
@@ -13,7 +14,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 import app as studio_video
 
-from . import registry, tasks
+from . import autopilot, gpu, library, registry, tasks, tiktok, youtube
 from .common import (AUDIO_EXT, BASE, DATASETS, KINDS, MODELS, ROOT, SPEECH, VIDEO_EXT, now, read_json, slugify,
                      write_json)
 from .jobs import JobQueue
@@ -50,6 +51,7 @@ def overview() -> dict[str, Any]:
     except RuntimeError:
         comfy = False
     llms = llm_models()
+    plan = autopilot.load()
     return {
         "gpu": gpu_status(),
         "services": {"ollama": bool(llms), "comfyui": comfy},
@@ -63,6 +65,7 @@ def overview() -> dict[str, Any]:
         },
         "models": registry.all_models(),
         "jobs": JOBS.recent(),
+        "autopilot": {"enabled": plan["settings"]["enabled"], "next": plan["next"]},
     }
 
 
@@ -198,6 +201,18 @@ class Handler(BaseHTTPRequestHandler):
         elif len(parts) == 3 and parts[:2] == ["api", "jobs"] and re.fullmatch(r"[0-9a-f-]+", parts[2]):
             job = JOBS.get(parts[2])
             self.reply(job or {"error": "Unknown job."}, 200 if job else 404)
+        elif path == "/api/library":
+            self.reply(library.films())
+        elif path == "/api/autopilot":
+            self.reply({**autopilot.load(), "tiktok": tiktok.status(), "youtube": youtube.status()})
+        elif path == "/api/tiktok/creator":
+            self.reply(tiktok.creator_info())
+        elif path in ("/tiktok/callback/", "/youtube/callback/"):
+            (tiktok if parts[0] == "tiktok" else youtube).finish_login({key: value[0] for key, value in parse_qs(url.query).items()})
+            self.send_response(302)
+            self.send_header("Location", "/#autopilot")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
         elif parts[0] == "files":
             self.send_file(studio_video.OUTPUT_DIR, "/".join(parts[1:]))
         elif parts[:2] == ["media", "datasets"] and len(parts) == 4:
@@ -299,13 +314,7 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path in ("/api/train/audio", "/api/train/video"):
             self.train(url.path.rsplit("/", 1)[1], data)
         elif url.path == "/api/generate/story":
-            settings = {
-                "title": text_field(data, "title", 160), "model": text_field(data, "model", 160),
-                "language": data.get("language", "az"), "shots": number(data, "shots", 6, 3, 12),
-                **self.style(data),
-            }
-            if settings["language"] not in studio_video.LANGUAGES:
-                raise ValueError("Unknown language.")
+            settings = {"title": text_field(data, "title", 160), **self.film(data)}
             self.start("story", settings["title"], lambda job: tasks.story(job, settings))
         elif url.path == "/api/generate/clip":
             settings = {"prompt": text_field(data, "prompt", 800), **self.style(data)}
@@ -313,8 +322,75 @@ class Handler(BaseHTTPRequestHandler):
         elif url.path == "/api/speak":
             self.reply(tasks.speak(text_field(data, "text", 600), text_field(data, "voice", 80, False),
                                    number(data, "seed", 0, 0, 999999)))
+        elif url.path == "/api/topic":
+            settings = self.film(data)
+            if gpu.owner:
+                raise ValueError("The GPU is busy with a job. Try again when it has finished.")
+            with gpu.gpu_turn():
+                self.reply(autopilot.think_of_topic(settings["model"], settings["language"], text_field(data, "theme", 300, False)))
+        elif url.path == "/api/autopilot":
+            self.reply(autopilot.save(self.autopilot_settings(data)))
+        elif url.path == "/api/autopilot/run":
+            settings = autopilot.load()["settings"]
+            if not settings["model"]:
+                raise ValueError("Save the autopilot settings first.")
+            self.reply({"job_id": autopilot.start(JOBS.submit, settings).id}, 202)
+        elif url.path == "/api/tiktok/app":
+            tiktok.configure(text_field(data, "client_key", 100), text_field(data, "client_secret", 200, False))
+            self.reply(tiktok.status())
+        elif url.path == "/api/tiktok/connect":
+            self.reply({"url": tiktok.begin_login(data.get("direct") is True)})
+        elif url.path == "/api/youtube/app":
+            youtube.configure(text_field(data, "client_id", 200), text_field(data, "client_secret", 200, False))
+            self.reply(youtube.status())
+        elif url.path == "/api/youtube/connect":
+            self.reply({"url": youtube.begin_login()})
+        elif len(parts) == 4 and parts[:2] == ["api", "library"] and parts[3] == "caption":
+            library.save_caption(parts[2], text_field(data, "caption", library.CAPTION_LIMIT, False))
+            self.reply({"ok": True})
+        elif len(parts) == 4 and parts[:2] == ["api", "library"] and parts[3] in ("tiktok", "youtube"):
+            library.project_dir(parts[2])
+            platform, channel = {"tiktok": ("TikTok", tiktok), "youtube": ("YouTube", youtube)}[parts[3]]
+            if JOBS.busy_with(f"{platform} [{parts[2]}]"):
+                raise ValueError("This film is already being sent.")
+            settings = self.post_settings(data, "mode")
+            settings["caption"] = text_field(data, "caption", library.CAPTION_LIMIT, False)
+            channel.check_request(settings)
+            library.save_caption(parts[2], settings["caption"])
+            self.reply({"job_id": autopilot.send(JOBS.submit, platform, parts[2], settings).id}, 202)
         else:
             self.reply({"error": "Not found."}, 404)
+
+    def film(self, data: dict) -> dict[str, Any]:
+        language = text_field({"language": "az", **data}, "language", 5)
+        if language not in studio_video.LANGUAGES:
+            raise ValueError("Unknown language.")
+        return {"model": text_field(data, "model", 160), "language": language, "shots": number(data, "shots", 6, 3, 12), **self.style(data)}
+
+    def post_settings(self, data: dict, key: str) -> dict[str, Any]:
+        return {key: text_field(data, key, 10), "privacy": text_field(data, "privacy", 40, False), "kids": text_field(data, "kids", 3, False),
+                **{name: data.get(name) is True for name in ("comments", "duet", "stitch")}}
+
+    def autopilot_settings(self, data: dict) -> dict[str, Any]:
+        settings = {
+            "enabled": data.get("enabled") is True, "theme": text_field(data, "theme", 300, False),
+            "from_hour": number(data, "from_hour", 10, 0, 23), "to_hour": number(data, "to_hour", 20, 1, 24),
+            **self.film(data), **self.post_settings(data, "delivery"),
+            "youtube": text_field({"youtube": "off", **data}, "youtube", 10),
+        }
+        if settings["to_hour"] <= settings["from_hour"]:
+            raise ValueError("The daily window must end after it starts.")
+        if settings["delivery"] not in autopilot.DELIVERY:
+            raise ValueError("Choose what happens with the finished film.")
+        if settings["enabled"] and settings["model"] not in llm_models():
+            raise ValueError(f"The model {settings['model']} is not installed in Ollama.")
+        if settings["youtube"] not in ("off", *youtube.PRIVACY):
+            raise ValueError("Choose what happens on YouTube.")
+        if settings["enabled"] and settings["youtube"] != "off":
+            youtube.check_request({**settings, "privacy": settings["youtube"]})
+        if settings["enabled"] and settings["delivery"] != "hold":  # switching off must always work
+            tiktok.check_request({**settings, "mode": settings["delivery"]})
+        return settings
 
     def style(self, data: dict) -> dict[str, Any]:
         quality = data.get("quality", "fast")
@@ -324,6 +400,7 @@ class Handler(BaseHTTPRequestHandler):
             "quality": quality, "voice": text_field(data, "voice", 80, False),
             "video_model": text_field(data, "video_model", 80, False),
             "strength": number(data, "strength", 0.8, 0.0, 1.5, integer=False),
+            "vertical": data.get("vertical") is True, "captions": data.get("captions") is True,
         }
         tasks.voice_folder(settings["voice"])  # fail now rather than after the script is written
         return settings
@@ -371,6 +448,12 @@ class Handler(BaseHTTPRequestHandler):
             shutil.rmtree(folder)
         elif len(parts) == 5 and parts[:2] == ["api", "models"] and parts[2] in KINDS:
             registry.delete_version(parts[2], slugify(parts[3]), parts[4])
+        elif len(parts) == 3 and parts[:2] == ["api", "library"]:
+            if JOBS.busy_with(f"[{parts[2]}]"):
+                raise ValueError("Wait until this film has been sent.")
+            library.delete(parts[2])
+        elif parts in (["api", "tiktok"], ["api", "youtube"]):
+            (tiktok if parts[1] == "tiktok" else youtube).disconnect()
         else:
             self.reply({"error": "Not found."}, 404)
             return
@@ -378,7 +461,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def log_message(self, format_string: str, *args: Any) -> None:
         if args and str(args[1] if len(args) > 1 else "").startswith(("4", "5")):
-            print(f"[{self.log_date_time_string()}] {format_string % args}")
+            print(f"[{self.log_date_time_string()}] {re.sub(r'[?][^ ]*', '', format_string % args)}")  # a query can hold a sign-in code
 
 
 def serve(host: str, port: int) -> int:
@@ -387,6 +470,8 @@ def serve(host: str, port: int) -> int:
         folder.mkdir(parents=True, exist_ok=True)
     JOBS = JobQueue()
     server = ThreadingHTTPServer((host, port), Handler)
+    stop = threading.Event()
+    threading.Thread(target=autopilot.run_forever, args=(JOBS.submit, stop), daemon=True).start()
     print(f"Local AI Studio is running at http://{host}:{port}")
     print("Press Ctrl+C to stop.")
     try:
@@ -394,6 +479,7 @@ def serve(host: str, port: int) -> int:
     except KeyboardInterrupt:
         print("\nStopping Local AI Studio.")
     finally:
+        stop.set()
         for job in JOBS.jobs.values():
             if job.process:
                 job.process.kill()

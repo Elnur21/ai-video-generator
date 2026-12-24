@@ -192,9 +192,10 @@ def story(job: Job, settings: dict[str, Any]) -> dict[str, Any]:
     project_id, result = studio_video.create_project(
         settings["title"], settings["model"], settings["language"], settings["shots"], job.update,
         quality=settings["quality"], voice_dir=voice_dir, lora=lora, trigger=trigger,
+        vertical=settings["vertical"], captions=settings["captions"],
     )
     return {"video_url": f"/files/{project_id}/video.mp4", "story_url": f"/files/{project_id}/story.md",
-            "title": result["title"]}
+            "title": result["title"], "project": project_id}
 
 
 def clip(job: Job, settings: dict[str, Any]) -> dict[str, Any]:
@@ -204,7 +205,8 @@ def clip(job: Job, settings: dict[str, Any]) -> dict[str, Any]:
     folder = studio_video.OUTPUT_DIR / project_id
     scene = {"visual": settings["prompt"], "prompt": f"{trigger} {settings['prompt']}".strip()}
     workflow = studio_video.build_video_workflow(
-        {"title": project_id, "characters": [{"appearance": ""}]}, scene, 0, quality=settings["quality"], lora=lora)
+        {"title": project_id, "characters": [{"appearance": ""}]}, scene, 0, quality=settings["quality"], lora=lora,
+        vertical=settings["vertical"])
     job.update("Filming the clip (several minutes)...")
     studio_video._generate_frames(workflow, "the clip", folder / "frames")
     job.update("Encoding...", 0.9)

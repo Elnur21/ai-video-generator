@@ -48,6 +48,8 @@ function showPage() {
   const page = location.hash.slice(1) || "dashboard";
   $$("[data-page]").forEach(section => section.hidden = section.dataset.page !== page);
   $$("#nav a").forEach(link => link.classList.toggle("on", link.hash === `#${page}`));
+  if (page === "library") guard(loadLibrary)();
+  if (page === "autopilot") guard(loadAutopilot)();
 }
 addEventListener("hashchange", showPage);
 
@@ -72,7 +74,7 @@ function fill(select, options) {
 
 function render(overview) {
   state.overview = overview;
-  const { services, gpu, llms, models, jobs, training_ready: ready } = overview;
+  const { services, gpu, llms, models, jobs, autopilot, training_ready: ready } = overview;
   $("#services").replaceChildren(
     ...[["Ollama", services.ollama], ["ComfyUI", services.comfyui]].map(([name, up]) =>
       el("div", {}, el("span", { className: up ? "dot up" : "dot" }), `${name} ${up ? "online" : "offline"}`)));
@@ -97,6 +99,7 @@ function render(overview) {
     card("GPU memory", gpu ? `${(gpu.used_mb / 1024).toFixed(1)} / ${(gpu.total_mb / 1024).toFixed(1)} GB` : "no GPU", gpu ? `${gpu.load}% busy, ${gpu.temperature} °C` : ""),
     card("Voice versions", count("audios"), `${models.audios.length} voice(s)`),
     card("Video style versions", count("videos"), `${models.videos.length} style(s)`),
+    card("Next daily film", autopilot.enabled && autopilot.next ? when(autopilot.next) : "off", "Autopilot"),
     card("Running jobs", `${jobs.filter(j => j.state === "running").length} of 5`, `${jobs.filter(j => j.state === "queued").length} queued${running ? ` · ${running.message}` : ""}`));
 
   const rows = jobs.filter(job => job.state === "done").slice(0, 12).map(job => {
@@ -148,8 +151,10 @@ async function updateWatched() {
     const finished = !["running", "queued"].includes(job.state);
     if (slot === "train") $("#train-job").replaceChildren(jobCard(job));
     if (slot === "generate") showResult(job);
+    if (slot === "post") $("#post-job").replaceChildren(jobCard(job));
     if (finished) {
       delete state.watched[slot];
+      if (slot !== "train" && location.hash === "#library") await loadLibrary();
       // Reloading would throw away corrections that are being typed; saving them reloads the list.
       if (slot === "train" && state.dataset && !editedRows().length) await loadDataset(state.dataset);
     }
@@ -345,6 +350,182 @@ function renderModels(models) {
   }
 }
 
+// ---------------------------------------------------------------- library and channels
+const when = iso => new Date(iso).toLocaleString([], { weekday: "short", day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
+const AUDIENCES = { PUBLIC_TO_EVERYONE: "Everyone", MUTUAL_FOLLOW_FRIENDS: "Friends", FOLLOWER_OF_CREATOR: "Followers", SELF_ONLY: "Only me" };
+const MUSIC = "https://www.tiktok.com/legal/page/global/music-usage-confirmation/en";
+
+// Nothing is preselected: TikTok requires the person to choose the audience and interactions.
+function directOptions(creator, chosen = {}) {
+  const box = (name, label, off) => el("label", { className: "check" },
+    el("input", { type: "checkbox", name, checked: Boolean(chosen[name]) && !off, disabled: Boolean(off) }), off ? `${label} (off in your TikTok settings)` : label);
+  const audience = el("select", { name: "privacy", required: true }, el("option", { value: "" }, "Choose…"),
+    (creator.privacy_level_options || []).map(value => el("option", { value }, AUDIENCES[value] || value)));
+  audience.value = chosen.privacy || "";
+  if (audience.selectedIndex < 0) audience.value = "";
+  return el("div", {}, el("p", { className: "hint" }, `Posting as ${creator.creator_nickname} (@${creator.creator_username}). The video is labelled as AI-generated.`),
+    el("label", {}, "Who can see it", audience),
+    box("comments", "Allow comments", creator.comment_disabled), box("duet", "Allow Duet", creator.duet_disabled), box("stitch", "Allow Stitch", creator.stitch_disabled),
+    el("p", { className: "hint" }, "By posting, you agree to TikTok's ", el("a", { href: MUSIC, target: "_blank", rel: "noreferrer" }, "Music Usage Confirmation"), "."));
+}
+
+async function loadLibrary() {
+  if ($("#films form")) return;  // a post is being written; do not throw it away
+  const films = await api("/api/library");
+  $("#films").replaceChildren(...(films.length ? films.map(filmCard) : [el("p", { className: "hint" }, "No films yet.")]));
+}
+
+function filmCard(film) {
+  const area = el("div");
+  const text = el("textarea", { rows: 4, maxlength: 2000, "aria-label": "Post text" });
+  text.value = film.caption;
+  const sendAgain = platform => !film.posts.some(p => p.platform === platform && p.status !== "failed")
+    || confirm(`This film was already sent to ${platform}. Send it again?`);
+  const post = async (platform, json) => {
+    const { job_id } = await api(`/api/library/${film.id}/${platform}`, { json: { ...json, caption: text.value } });
+    area.replaceChildren();
+    watch("post", job_id);
+    $("#post-job").scrollIntoView({ block: "nearest" });
+  };
+  const sendYouTube = guard(async () => {
+    const { youtube } = await api("/api/autopilot");
+    if (!youtube.connected) throw new Error("Connect YouTube first, on the Autopilot & channels page.");
+    const pick = (label, name, options) => el("label", {}, label, el("select", { name, required: true },
+      [["", "Choose…"], ...options].map(([value, title]) => el("option", { value }, title))));
+    area.replaceChildren(el("form", { onsubmit: guard(async event => {
+      if (sendAgain("YouTube")) await post("youtube", { mode: "upload", ...values(event.target) });
+    }) }, el("p", { className: "hint" }, `Title: “${film.title.slice(0, 100)}”. The text above becomes the description. The video is marked as AI-made.`),
+      pick("Who can see it", "privacy", [["private", "Only me (private)"], ["unlisted", "Anyone with the link"], ["public", "Everyone"]]),
+      pick("Made for kids?", "kids", [["no", "No"], ["yes", "Yes"]]),
+      el("button", { className: "primary" }, "Upload"), " ", el("button", { type: "button", onclick: () => area.replaceChildren() }, "Close")));
+  });
+  const send = guard(async () => {
+    const { tiktok } = await api("/api/autopilot");
+    if (!tiktok.connected) throw new Error("Connect TikTok first, on the Autopilot & channels page.");
+    const open = async mode => {
+      const options = mode === "direct" ? directOptions(await api("/api/tiktok/creator")) : el("p", { className: "hint" },
+        "The video goes to your TikTok inbox. TikTok does not accept text with drafts, so copy the text above, and switch on “AI-generated content” when you post.");
+      area.replaceChildren(el("form", { onsubmit: guard(async event => {
+        if (!sendAgain("TikTok")) return;
+        await post("tiktok", { privacy: "", ...values(event.target), mode });
+      }) }, options, el("button", { className: "primary" }, mode === "direct" ? "Post now" : "Send draft"),
+        " ", el("button", { type: "button", onclick: () => area.replaceChildren() }, "Close")));
+    };
+    if (!tiktok.can.direct) return open("draft");
+    area.replaceChildren(el("button", { type: "button", onclick: guard(() => open("draft")) }, "As a draft"), " ",
+      el("button", { type: "button", onclick: guard(() => open("direct")) }, "Post directly"));
+  });
+  return el("div", { className: "panel film" },
+    el("video", { controls: true, preload: "metadata", src: film.video_url }),
+    el("div", {}, el("h2", {}, film.title), el("p", { className: "hint" }, `${when(film.created_at)} · ${film.size_mb} MB`),
+      film.posts.map(p => el("p", { className: p.status === "failed" ? "error" : "good" }, 
+        `${p.platform} (${[p.mode, p.privacy].filter(Boolean).join(", ").toLowerCase().replaceAll("_", " ")}): ${p.status} · ${when(p.at)} `,
+        p.url && el("a", { href: p.url, target: "_blank", rel: "noreferrer" }, "Open"))),
+      el("label", {}, "Post text", text),
+      el("button", { type: "button", className: "primary", onclick: send }, "Send to TikTok"), " ",
+      el("button", { type: "button", className: "primary", onclick: sendYouTube }, "Send to YouTube"), " ",
+      el("button", { type: "button", onclick: guard(async event => {
+        await api(`/api/library/${film.id}/caption`, { json: { caption: text.value } });
+        event.target.textContent = "Saved";
+      }) }, "Save text"), " ",
+      el("a", { href: film.video_url, download: `${film.id}.mp4` }, "Download"), " ",
+      el("button", { type: "button", className: "link danger", onclick: guard(async event => {
+        if (!confirm(`Delete “${film.title}” and all its files? This cannot be undone.`)) return;
+        await api(`/api/library/${film.id}`, { method: "DELETE" });
+        event.target.closest(".panel").remove();
+      }) }, "Delete"), area));
+}
+
+// ---------------------------------------------------------------- autopilot
+let plan = null;
+function showPlan() {
+  const { settings, next } = plan;
+  $("#autopilot-next").textContent = settings.enabled && next ? `Next film starts ${when(next)}.` : "Switched off.";
+}
+
+async function showDirect() {
+  const box = $("#autopilot-direct");
+  box.hidden = $("#autopilot-form").elements.delivery.value !== "direct";
+  box.replaceChildren();
+  if (box.hidden) return;
+  if (!plan.tiktok.can.direct) throw new Error("Connect TikTok with direct posting first.");
+  box.replaceChildren(directOptions(await api("/api/tiktok/creator"), plan.settings));
+}
+
+async function loadAutopilot() {
+  if (!state.overview) await refresh();  // fills the model and voice lists
+  plan = await api("/api/autopilot");
+  const form = $("#autopilot-form");
+  for (const [name, value] of Object.entries(plan.settings)) {
+    const field = form.elements[name];
+    if (!field || (name === "model" && !value)) continue;
+    if (field.type === "checkbox") field.checked = value; else field.value = value;
+  }
+  showPlan();
+  const { tiktok, youtube } = plan;
+  $("#youtube-form").elements.client_id.value = youtube.client_id;
+  $("#youtube-disconnect").hidden = !youtube.connected;
+  $("#youtube-state").textContent = youtube.connected ? "Connected." : "Not connected.";
+  $("#youtube-state").className = youtube.connected ? "good" : "warn";
+  $("#tiktok-redirect").textContent = tiktok.redirect_uri;
+  $("#tiktok-form").elements.client_key.value = tiktok.client_key;
+  $("#tiktok-form").elements.direct.checked = tiktok.can.direct;
+  $("#tiktok-disconnect").hidden = !tiktok.connected;
+  $("#tiktok-state").textContent = tiktok.connected ? `Connected. Allowed: drafts${tiktok.can.direct ? " and direct posts" : ""}.` : "Not connected.";
+  $("#tiktok-state").className = tiktok.connected ? "good" : "warn";
+  await showDirect();
+}
+
+async function saveAutopilot() {
+  const data = values($("#autopilot-form"));
+  plan = { ...plan, ...await api("/api/autopilot", { json: { ...data, shots: Number(data.shots) } }) };
+  showPlan();
+  refresh();
+}
+$("#autopilot-form").elements.delivery.addEventListener("change", guard(showDirect));
+$("#autopilot-form").addEventListener("submit", guard(saveAutopilot));
+$("#autopilot-run").addEventListener("click", guard(async () => {
+  if (!$("#autopilot-form").reportValidity()) return;
+  await saveAutopilot();
+  const { delivery, youtube } = plan.settings;
+  const sends = [{ draft: "send it to your TikTok inbox", direct: "post it on TikTok" }[delivery], youtube !== "off" && `upload it to YouTube (${youtube})`].filter(Boolean);
+  if (sends.length && !confirm(`Make a film now and, when it is ready, ${sends.join(" and ")}?`)) return;
+  watch("generate", (await api("/api/autopilot/run", { json: { now: true } })).job_id);
+  location.hash = "#generator";
+}));
+
+$("#tiktok-form").addEventListener("submit", guard(async event => {
+  const { client_key, client_secret, direct } = values(event.target);
+  await api("/api/tiktok/app", { json: { client_key, client_secret } });
+  event.target.elements.client_secret.value = "";
+  location.href = (await api("/api/tiktok/connect", { json: { direct } })).url;
+}));
+$("#tiktok-disconnect").addEventListener("click", guard(async () => {
+  if (!confirm("Disconnect TikTok from this studio?")) return;
+  await api("/api/tiktok", { method: "DELETE" });
+  await loadAutopilot();
+}));
+
+$("#youtube-form").addEventListener("submit", guard(async event => {
+  const { client_id, client_secret } = values(event.target);
+  await api("/api/youtube/app", { json: { client_id, client_secret } });
+  event.target.elements.client_secret.value = "";
+  location.href = (await api("/api/youtube/connect", { json: { now: true } })).url;
+}));
+$("#youtube-disconnect").addEventListener("click", guard(async () => {
+  if (!confirm("Disconnect YouTube from this studio?")) return;
+  await api("/api/youtube", { method: "DELETE" });
+  await loadAutopilot();
+}));
+
+$("#suggest").addEventListener("click", guard(async event => {
+  const form = $("#story-form"), data = values(form);
+  event.target.disabled = true;
+  try {
+    form.elements.title.value = (await api("/api/topic", { json: { ...data, shots: Number(data.shots) } })).title;
+  } finally { event.target.disabled = false; }
+}));
+
 // ---------------------------------------------------------------- polling
 let timer;
 async function refresh() {
@@ -356,7 +537,7 @@ async function refresh() {
     // After a page reload, pick up whatever is still running.
     const active = overview.jobs.find(j => ["running", "queued"].includes(j.state));
     if (active && !Object.values(state.watched).includes(active.id)) {
-      const slot = ["story", "clip"].includes(active.kind) ? "generate" : "train";
+      const slot = { story: "generate", clip: "generate", autopilot: "generate", publish: "post" }[active.kind] || "train";
       state.watched[slot] ??= active.id;
     }
     await updateWatched();

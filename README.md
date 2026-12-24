@@ -18,9 +18,20 @@ Open <http://127.0.0.1:8765>.
 |---|---|
 | Dashboard | GPU memory, running job, model versions, and how fast recent jobs were |
 | Video generator | Story film, single clip, or a new Azerbaijani voice line, using any trained version |
+| Library | Every finished film: watch, edit the post text, send to TikTok or YouTube, delete |
+| Autopilot & channels | One film a day at a random time, and the TikTok and YouTube connections |
 | AI model training | **Video training** and **Audio training** tabs: upload, cut and transcribe, review, train |
 | Models | Every saved version with its scores and a sample |
 | Jobs | Queue, progress, logs, cancel |
+
+## Autopilot, TikTok and YouTube
+
+Once a day, at a random time in the window you choose, the studio thinks of a new topic, writes the story and films it. The studio must be running; a day when the computer is off is skipped. By default the film waits in the Library. You can instead have it sent automatically:
+
+- **TikTok**: needs your own app from developers.tiktok.com. Drafts arrive in your TikTok inbox and you finish the post there. Direct posts are visible to only you until TikTok audits the app, and TikTok does not accept audits for tools that only manage your own account.
+- **YouTube**: needs your own Google Cloud project with YouTube Data API v3 and a Desktop OAuth client. Set the consent screen to "In production", or the connection ends every 7 days.
+
+Setup steps are on the page. Keys and sign-ins are stored unencrypted in `data/`, which is not in git. YouTube uploads and direct TikTok posts are labelled as AI-made; for TikTok drafts, switch the label on yourself.
 
 ## Audio training (Azerbaijani)
 
@@ -58,10 +69,10 @@ models/         audios/ and videos/ versions, _base/ helper models
 output/         generated films and speech
 ```
 
-Everything listens on 127.0.0.1 only and works offline after setup.
+Everything listens on 127.0.0.1 only and works offline after setup, except TikTok and YouTube, which are off until you connect them.
 
 ## Tests
 
 ```powershell
-$env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m unittest tests/test_app.py tests/test_jobs.py tests/test_studio.py
+$env:PYTHONPATH="."; .\.venv\Scripts\python.exe -m unittest tests/test_app.py tests/test_autopilot.py tests/test_jobs.py tests/test_robustness.py tests/test_studio.py
 ```
